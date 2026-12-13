@@ -11,8 +11,11 @@ Owner and deployer: the user (local Mac app, no remote, no App Store). Engineeri
 - Tunnel: Cloudflare tunnel "timebox" id 3c321a5c-f673-4c19-ac4f-2f858235cd0e (TIO Studios account), LaunchAgent com.tiostudios.timebox-tunnel, token ~/.config/interval-mcp/tunnel-token, ingress timebox.tiostudios.com -> 127.0.0.1:8766
 - Killed a stray `python -m http.server 8765` (running since 2026-11-16, user OK).
 
+- Public MCP: https://timebox.tiostudios.com (CNAME added 2026-12-13 via dashboard). Verified: no auth 401, wrong path 404, path secret and bearer both list 5 tools.
+- App renamed Hyperbolic (/Applications/Hyperbolic.app), bundle id unchanged. Icon: Notch Pill (01c751b).
+
 ## In flight
-- Icon round 2 (designer) on https://claude.ai/artifact/DWPZVRpTmc9zNxoq8u2LW6
+- Nothing. Next: user/Jeff click-through of the notch UI (hover, typing, launch at login).
 
 ## Decisions
 - 2026-12-13 Local DB = raw SQLite (not SwiftData) so the MCP server can read it.
@@ -21,5 +24,4 @@ Owner and deployer: the user (local Mac app, no remote, no App Store). Engineeri
 - 2026-12-13 1Password "Cloudflare - Global API Key" is rejected by Cloudflare (stale); "Access admin API token" has no DNS scope. Wrangler OAuth can manage tunnels but not DNS.
 
 ## Waiting on the user
-- DNS CNAME timebox -> 3c321a5c-f673-4c19-ac4f-2f858235cd0e.cfargotunnel.com (proxied).
-- Icon pick. Revoke Notion key. Update the stale Global API Key in 1Password.
+Revoke Notion key. Update the stale Global API Key in 1Password.
