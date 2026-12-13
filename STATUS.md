@@ -19,6 +19,7 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - 2026-12-13 Codenotch code copied under MIT with attribution (THIRD_PARTY_NOTICES.md).
 - 2026-12-13 Notion key removed before first commit. GrokBot = any MCP client; remote via Cloudflare tunnel on timebox.tiostudios.com.
 - 2026-12-13 User revoked the old Notion key. Fixed cue volume (raising system volume) dropped by user.
+- 2026-12-13 Incident: user opened a stale Debug build via Spotlight (Xcode DerivedData) that shares the live DB. Rule: workers build with `-derivedDataPath` under /private/tmp (not Spotlight-indexed); lead clears ~/Library/Developer/Xcode/DerivedData/intervalwidget-* after merges.
 - 2026-12-13 1Password "Cloudflare - Global API Key" is rejected by Cloudflare (stale); "Access admin API token" has no DNS scope. Wrangler OAuth can manage tunnels but not DNS.
 
 ## Waiting on the user
