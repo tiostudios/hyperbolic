@@ -11,7 +11,8 @@ import SQLite3
 struct HistoryEntry: Identifiable {
     let id: String
     let task: String
-    let estimatedMinutes: Int     // total estimated time in minutes
+    let estimatedMinutes: Int     // current timebox in minutes (grows with +30)
+    let plannedMinutes: Int       // the original plan (planned_minutes, else estimated_minutes)
     let actualSeconds: Int        // real elapsed seconds (precise)
     let finished: Bool
     let isPaused: Bool         // true when stopped mid-session (over for the day, shown as not done)
@@ -36,9 +37,9 @@ nonisolated enum TaskStore {
         let id = UUID().uuidString
         let now = iso(Date())
         try write("""
-            INSERT INTO tasks(id,title,estimated_minutes,status,created_at,started_at,updated_at,dirty,planned_start)
-            VALUES(?,?,?,?,?,?,?,1,?)
-            """, [id, task, estimatedMinutes, isQueued ? "queued" : "running", now, isQueued ? nil : now, stamp(), plannedStart.map(isoMs)])
+            INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,started_at,updated_at,dirty,planned_start)
+            VALUES(?,?,?,?,?,?,?,?,1,?)
+            """, [id, task, estimatedMinutes, estimatedMinutes, isQueued ? "queued" : "running", now, isQueued ? nil : now, stamp(), plannedStart.map(isoMs)])
         return id
     }
 
@@ -47,10 +48,10 @@ nonisolated enum TaskStore {
         try write("UPDATE tasks SET planned_start=?, updated_at=?, dirty=1 WHERE id=?", [plannedStart.map(isoMs), stamp(), taskId])
     }
 
-    /// Edit or resize a queued task (title, length, note).
+    /// Edit or resize a queued task (title, length, note). Still planning, so the plan moves with the length.
     static func updateQueued(taskId: String, title: String, estimatedMinutes: Int, comments: String) throws {
-        try write("UPDATE tasks SET title=?, estimated_minutes=?, comments=?, updated_at=?, dirty=1 WHERE id=?",
-                  [title, estimatedMinutes, comments, stamp(), taskId])
+        try write("UPDATE tasks SET title=?, estimated_minutes=?, planned_minutes=?, comments=?, updated_at=?, dirty=1 WHERE id=?",
+                  [title, estimatedMinutes, estimatedMinutes, comments, stamp(), taskId])
     }
 
     static func updateEntry(taskId: String, actualSeconds: Int, finished: Bool, comments: String) async throws {
@@ -66,12 +67,12 @@ nonisolated enum TaskStore {
         try pauseRunning(except: runId)
         if id == nil {
             try write("""
-                INSERT INTO tasks(id,title,estimated_minutes,status,created_at,started_at,updated_at,dirty,check_in_minutes)
-                VALUES(?,?,?,'running',?,?,?,1,?)
-                """, [runId, title, estimatedMinutes, iso(Date()), iso(startedAt), stamp(), checkInMinutes])
+                INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,started_at,updated_at,dirty,check_in_minutes)
+                VALUES(?,?,?,?,'running',?,?,?,1,?)
+                """, [runId, title, estimatedMinutes, estimatedMinutes, iso(Date()), iso(startedAt), stamp(), checkInMinutes])
         } else {
-            try write("UPDATE tasks SET status='running', started_at=?, estimated_minutes=?, check_in_minutes=?, updated_at=?, dirty=1 WHERE id=?",
-                      [iso(startedAt), estimatedMinutes, checkInMinutes, stamp(), runId])
+            try write("UPDATE tasks SET status='running', started_at=?, estimated_minutes=?, planned_minutes=COALESCE(planned_minutes, ?), check_in_minutes=?, updated_at=?, dirty=1 WHERE id=?",
+                      [iso(startedAt), estimatedMinutes, estimatedMinutes, checkInMinutes, stamp(), runId])
         }
         return runId
     }
@@ -85,7 +86,7 @@ nonisolated enum TaskStore {
             """, [stamp(), id])
     }
 
-    /// +30 on the active run.
+    /// +30 or resize on the active run: moves the timebox only, never planned_minutes.
     static func extendRun(taskId: String, estimatedMinutes: Int) throws {
         try write("UPDATE tasks SET estimated_minutes=?, updated_at=?, dirty=1 WHERE id=?", [estimatedMinutes, stamp(), taskId])
     }
@@ -103,14 +104,14 @@ nonisolated enum TaskStore {
         let start = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .day, value: 1, to: start)!
         return try query("""
-            SELECT id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at FROM tasks
+            SELECT id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,COALESCE(planned_minutes,estimated_minutes) FROM tasks
             WHERE created_at >= ? AND created_at < ? AND status != 'queued' AND deleted_at IS NULL
             ORDER BY started_at
             """, [iso(start), iso(end)]) { s in
             let status = text(s, 4)!
             return HistoryEntry(
                 id: text(s, 0)!, task: text(s, 1)!,
-                estimatedMinutes: Int(sqlite3_column_int64(s, 2)),
+                estimatedMinutes: Int(sqlite3_column_int64(s, 2)), plannedMinutes: Int(sqlite3_column_int64(s, 8)),
                 actualSeconds: Int(sqlite3_column_int64(s, 3)),
                 finished: status == "done", isPaused: status == "paused",
                 comments: text(s, 5)!,
@@ -125,11 +126,11 @@ nonisolated enum TaskStore {
     }
 
     /// Rows still marked running, newest start first (ties by id so every laptop picks the same winner).
-    static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?)] {
-        try query("SELECT id,title,estimated_minutes,started_at,check_in_minutes FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC, id DESC",
+    static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?, plannedMinutes: Int)] {
+        try query("SELECT id,title,estimated_minutes,started_at,check_in_minutes,COALESCE(planned_minutes,estimated_minutes) FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC, id DESC",
                   []) { s in
             (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), date(text(s, 3)),
-             sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 4)))
+             sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 4)), Int(sqlite3_column_int64(s, 5)))
         }
     }
 
@@ -157,15 +158,16 @@ nonisolated enum TaskStore {
         for r in rows {
             // shortcut: a row the CHECK constraint rejects is skipped so one bad row can't wedge every pull.
             try? run("""
-                INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+                INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes,
                   actual_seconds=excluded.actual_seconds, status=excluded.status, comments=excluded.comments,
                   created_at=excluded.created_at, started_at=excluded.started_at, finished_at=excluded.finished_at,
                   deleted_at=excluded.deleted_at, updated_at=excluded.updated_at,
-                  check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start, dirty=0
+                  check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start,
+                  planned_minutes=excluded.planned_minutes, dirty=0
                 WHERE excluded.updated_at > tasks.updated_at
                 """, [r.id, r.title, r.estimated_minutes, r.actual_seconds, r.status, r.comments,
-                      r.created_at, r.started_at, r.finished_at, r.deleted_at, r.updated_at, r.check_in_minutes, r.planned_start])
+                      r.created_at, r.started_at, r.finished_at, r.deleted_at, r.updated_at, r.check_in_minutes, r.planned_start, r.planned_minutes])
         }
     }
 
@@ -220,7 +222,8 @@ nonisolated enum TaskStore {
               updated_at TEXT NOT NULL DEFAULT '',
               dirty INTEGER NOT NULL DEFAULT 0,
               check_in_minutes INTEGER,
-              planned_start TEXT
+              planned_start TEXT,
+              planned_minutes INTEGER
             );
             COMMIT;
             """
@@ -229,15 +232,17 @@ nonisolated enum TaskStore {
         sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
         let version = sqlite3_column_int(s, 0); sqlite3_finalize(s)
         // v2 -> v3: check_in_minutes (nullable, 10 when null). v3 -> v4: planned_start (nullable ISO ms UTC).
+        // v4 -> v5: planned_minutes, the original plan (+30 only moves estimated_minutes); backfilled like D1 0005, so no re-upload.
         // A fresh table (version 0) already has every column.
-        if version < 4 {
+        if version < 5 {
             let up = """
                 BEGIN IMMEDIATE;
                 \(version == 1 ? "ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''; ALTER TABLE tasks ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;" : "")
                 \(version < 2 ? "UPDATE tasks SET updated_at = substr(coalesce(finished_at,started_at,created_at),1,19)||'.000Z', dirty=1 WHERE updated_at='';" : "")
                 \(version > 0 && version < 3 ? "ALTER TABLE tasks ADD COLUMN check_in_minutes INTEGER;" : "")
-                \(version > 0 ? "ALTER TABLE tasks ADD COLUMN planned_start TEXT;" : "")
-                PRAGMA user_version = 4;
+                \(version > 0 && version < 4 ? "ALTER TABLE tasks ADD COLUMN planned_start TEXT;" : "")
+                \(version > 0 ? "ALTER TABLE tasks ADD COLUMN planned_minutes INTEGER; UPDATE tasks SET planned_minutes = estimated_minutes;" : "")
+                PRAGMA user_version = 5;
                 COMMIT;
                 """
             guard sqlite3_exec(handle, up, nil, nil, nil) == SQLITE_OK else {
@@ -286,16 +291,17 @@ nonisolated struct SyncRow: Codable, Equatable {
     var updated_at: String
     var check_in_minutes: Int?
     var planned_start: String?
+    var planned_minutes: Int?
 
-    static let columns = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start"
+    static let columns = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes"
 
     init(id: String, title: String, estimated_minutes: Int = 10, actual_seconds: Int = 0, status: String = "queued",
          comments: String = "", created_at: String, started_at: String? = nil, finished_at: String? = nil,
-         deleted_at: String? = nil, updated_at: String, check_in_minutes: Int? = nil, planned_start: String? = nil) {
+         deleted_at: String? = nil, updated_at: String, check_in_minutes: Int? = nil, planned_start: String? = nil, planned_minutes: Int? = nil) {
         self.id = id; self.title = title; self.estimated_minutes = estimated_minutes; self.actual_seconds = actual_seconds
         self.status = status; self.comments = comments; self.created_at = created_at; self.started_at = started_at
         self.finished_at = finished_at; self.deleted_at = deleted_at; self.updated_at = updated_at
-        self.check_in_minutes = check_in_minutes; self.planned_start = planned_start
+        self.check_in_minutes = check_in_minutes; self.planned_start = planned_start; self.planned_minutes = planned_minutes
     }
 
     init(_ s: OpaquePointer) {
@@ -304,7 +310,8 @@ nonisolated struct SyncRow: Codable, Equatable {
                   actual_seconds: Int(sqlite3_column_int64(s, 3)), status: t(4)!, comments: t(5)!, created_at: t(6)!,
                   started_at: t(7), finished_at: t(8), deleted_at: t(9), updated_at: t(10)!,
                   check_in_minutes: sqlite3_column_type(s, 11) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 11)),
-                  planned_start: t(12))
+                  planned_start: t(12),
+                  planned_minutes: sqlite3_column_type(s, 13) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 13)))
     }
 
     func encode(to e: Encoder) throws {
@@ -315,6 +322,6 @@ nonisolated struct SyncRow: Codable, Equatable {
         try c.encode(created_at, forKey: .created_at); try c.encode(started_at, forKey: .started_at)
         try c.encode(finished_at, forKey: .finished_at); try c.encode(deleted_at, forKey: .deleted_at)
         try c.encode(updated_at, forKey: .updated_at); try c.encode(check_in_minutes, forKey: .check_in_minutes)
-        try c.encode(planned_start, forKey: .planned_start)
+        try c.encode(planned_start, forKey: .planned_start); try c.encode(planned_minutes, forKey: .planned_minutes)
     }
 }

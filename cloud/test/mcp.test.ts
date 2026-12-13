@@ -38,6 +38,16 @@ describe("mcp", () => {
     expect((await call("run_sql", { sql: "SELECT id FROM tasks ORDER BY id" })).data.rows).toEqual([{ id: "late" }, { id: "live" }]);
     expect((await call("run_sql", { sql: "WITH x AS (SELECT 1) SELECT count(*) AS n FROM tasks" })).data.rows).toEqual([{ n: 2 }]);
   });
+  it("estimate_accuracy measures against the original plan, not the extended timebox", async () => {
+    await SELF.fetch("https://x/api/tasks", { method: "PUT", headers: { ...bearer, "Content-Type": "application/json" }, body: JSON.stringify({ tasks: [
+      row({ id: "ext", estimated_minutes: 83, planned_minutes: 30, actual_seconds: 83 * 60, created_at: "2026-12-05T09:00:00.000Z", finished_at: "2026-12-05T10:23:00.000Z", updated_at: "2026-12-05T10:23:00.000Z" }),
+    ] }) });
+    const { data } = await call("estimate_accuracy", { from: "2026-12-05", to: "2026-12-05" });
+    expect(data.tasks.map((t: any) => [t.planned_minutes, t.estimated_minutes, t.extended_minutes, t.ratio])).toEqual([[30, 83, 53, 2.77]]);
+    const old = await call("estimate_accuracy", { from: "2026-12-01", to: "2026-12-01" });
+    expect(old.data.tasks.map((t: any) => [t.planned_minutes, t.extended_minutes, t.ratio])).toEqual([[10, 0, 1]]);
+    expect((await call("list_tasks", { from: "2026-12-05", to: "2026-12-05" })).data[0].planned_minutes).toBe(30);
+  });
   it("uses tz for local days", async () => {
     expect((await call("day_summary", { date: "2026-12-02" })).data.tasks.map((t: any) => t.id)).toEqual(["late"]);
     expect((await call("day_summary", { date: "2026-12-02", tz: "UTC" })).data.tasks).toEqual([]);

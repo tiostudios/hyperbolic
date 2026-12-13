@@ -287,7 +287,9 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: 2) {
                 caption(t.timedOut ? "Time's up" : "Review")
                 Text(t.taskName).font(.system(size: 19, weight: .semibold)).lineLimit(2)
-                Text("\(t.estimatedTotalSeconds / 60) min planned · \(t.actualSecondsWorked / 60) min worked")
+                let ratio = t.reviewRatio
+                let tint = ratio > 1.2 ? NotchTheme.warn : ratio <= 1.0 ? NotchTheme.accent : NotchTheme.dim
+                Text("Planned \(t.plannedMinutes)m · Worked \(t.actualSecondsWorked / 60)m · \(Text(String(format: "%.1f×", ratio)).foregroundStyle(tint))")
                     .font(.system(size: 12)).foregroundStyle(NotchTheme.dim)
             }
 

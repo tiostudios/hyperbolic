@@ -63,6 +63,8 @@ final class IntervalTimerManager {
     // Running state
     var totalSecondsRemaining: Int = 0
     var estimatedTotalSeconds: Int = 0
+    /// The original plan of the active task; +30 and resize leave it alone.
+    var plannedMinutes: Int = 0
 
     // task row for the active task
     var activeTaskId: String? = nil
@@ -121,6 +123,7 @@ final class IntervalTimerManager {
         activeTaskId = row.id
         startedAt = started
         estimatedTotalSeconds = row.estimatedMinutes * 60
+        plannedMinutes = row.plannedMinutes
         checkInEvery = max(row.checkInMinutes ?? Self.defaultCheckIn, 1) * 60
         if endsAt <= Date() {
             enterReview(timedOut: true)
@@ -179,12 +182,15 @@ final class IntervalTimerManager {
     var doneCount: Int { reviewedToday.filter(\.finished).count }
     var notDoneCount: Int { reviewedToday.count - doneCount }
     var focusedSeconds: Int { completedToday.filter { $0.id != activeTaskId }.reduce(0) { $0 + $1.actualSeconds } }
-    /// Mean actual/estimate over reviewed tasks.
+    /// Mean worked/planned over today's finished tasks (the original plan, so +30 can't hide an overrun).
     var overEstimate: Double? {
-        let r = reviewedToday.filter { $0.estimatedMinutes > 0 && $0.actualSeconds > 0 }
+        let r = reviewedToday.filter { $0.finished && $0.plannedMinutes > 0 && $0.actualSeconds > 0 }
         guard !r.isEmpty else { return nil }
-        return r.reduce(0.0) { $0 + Double($1.actualSeconds) / 60 / Double($1.estimatedMinutes) } / Double(r.count)
+        return r.reduce(0.0) { $0 + Double($1.actualSeconds) / 60 / Double($1.plannedMinutes) } / Double(r.count)
     }
+
+    /// Review: worked / planned.
+    var reviewRatio: Double { Double(actualSecondsWorked) / 60 / Double(max(plannedMinutes, 1)) }
 
     // MARK: - Start
 

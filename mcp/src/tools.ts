@@ -17,6 +17,8 @@ export function openDb(path = process.env.INTERVAL_DB || DEFAULT_DB) {
 
 // A task's moment: when it finished, else started, else was created.
 const WHEN = "COALESCE(finished_at, started_at, created_at)";
+// The original plan; rows from before planned_minutes existed fall back to the timebox.
+const PLANNED = "COALESCE(planned_minutes, estimated_minutes)";
 
 /** Local-time day range [from, to] (YYYY-MM-DD, inclusive) -> UTC ISO bounds [start, end). */
 function bounds(from?: string, to?: string): [string | null, string | null] {
@@ -39,7 +41,7 @@ const addDays = (d: string, n: number) => {
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 };
 
-const COLS = "id, title, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at";
+const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at";
 
 export function listTasks(db: Database.Database, a: { from?: string; to?: string; status?: string; search?: string; limit?: number }) {
   const [start, end] = bounds(a.from, a.to);
@@ -70,16 +72,16 @@ export function estimateAccuracy(db: Database.Database, from?: string, to?: stri
   const start = from ?? addDays(end, -6);
   const [s, e] = bounds(start, end);
   const rows = db.prepare(
-    `SELECT id, title, estimated_minutes, actual_seconds FROM tasks
-     WHERE status = 'done' AND estimated_minutes > 0 AND actual_seconds IS NOT NULL
+    `SELECT id, title, ${PLANNED} AS planned_minutes, estimated_minutes, actual_seconds FROM tasks
+     WHERE status = 'done' AND ${PLANNED} > 0 AND actual_seconds IS NOT NULL
        AND julianday(${WHEN}) >= julianday(?) AND julianday(${WHEN}) < julianday(?) ORDER BY ${WHEN}`,
-  ).all(s, e) as { id: string; title: string; estimated_minutes: number; actual_seconds: number }[];
+  ).all(s, e) as { id: string; title: string; planned_minutes: number; estimated_minutes: number; actual_seconds: number }[];
   const tasks = rows.map((r) => {
     const actual_minutes = Math.round(r.actual_seconds / 6) / 10;
-    return { ...r, actual_minutes, ratio: Math.round((r.actual_seconds / 60 / r.estimated_minutes) * 100) / 100 };
+    return { ...r, extended_minutes: r.estimated_minutes - r.planned_minutes, actual_minutes, ratio: Math.round((r.actual_seconds / 60 / r.planned_minutes) * 100) / 100 };
   });
   const mean = tasks.length ? tasks.reduce((s, t) => s + t.ratio, 0) / tasks.length : null;
-  return { from: start, to: end, count: tasks.length, mean_ratio: mean === null ? null : Math.round(mean * 100) / 100, note: "ratio = actual / estimate; above 1 means it took longer than estimated", tasks };
+  return { from: start, to: end, count: tasks.length, mean_ratio: mean === null ? null : Math.round(mean * 100) / 100, note: "ratio = actual / planned (the original plan, before any +30); above 1 means it took longer than planned", tasks };
 }
 
 export function getQueue(db: Database.Database) {
@@ -118,7 +120,7 @@ export function createServer(db: Database.Database) {
     inputSchema: { date }, annotations: ro,
   }, async (a) => out(daySummary(db, a.date)));
   s.registerTool("estimate_accuracy", {
-    description: "Estimate vs actual for finished tasks in a range (default last 7 days) with mean actual/estimate ratio.",
+    description: "Planned vs actual for finished tasks in a range (default last 7 days) with mean actual/planned ratio. extended_minutes is how much the timebox grew past the plan.",
     inputSchema: { from: date.optional(), to: date.optional() }, annotations: ro,
   }, async (a) => out(estimateAccuracy(db, a.from, a.to)));
   s.registerTool("get_queue", {
@@ -126,7 +128,7 @@ export function createServer(db: Database.Database) {
     inputSchema: {}, annotations: ro,
   }, async () => out(getQueue(db)));
   s.registerTool("run_sql", {
-    description: `Read-only SELECT against table tasks(id, title, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC.`,
+    description: `Read-only SELECT against table tasks(id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC. planned_minutes is the original plan (null on old rows); estimated_minutes is the final timebox incl. extensions.`,
     inputSchema: { sql: z.string() }, annotations: ro,
   }, async (a) => {
     try { return out(runSql(db, a.sql)); }

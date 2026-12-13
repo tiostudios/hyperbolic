@@ -17,7 +17,7 @@ const at = (day: number, h: number) => new Date(2026, 11, day, h).toISOString();
 const day = (d: number) => `2026-12-${String(d).padStart(2, "0")}`;
 
 const SCHEMA = `CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT, estimated_minutes INTEGER, actual_seconds INTEGER,
-  status TEXT, comments TEXT, created_at TEXT, started_at TEXT, finished_at TEXT, deleted_at TEXT); PRAGMA user_version=1;`;
+  status TEXT, comments TEXT, created_at TEXT, started_at TEXT, finished_at TEXT, deleted_at TEXT); ALTER TABLE tasks ADD COLUMN planned_minutes INTEGER; PRAGMA user_version=5;`;
 
 let client: Client;
 let http: Awaited<ReturnType<typeof startHttp>>;
@@ -32,7 +32,7 @@ before(async () => {
   const w = new Database(path);
   w.pragma("journal_mode = WAL");
   w.exec(SCHEMA);
-  const ins = w.prepare("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?)");
+  const ins = w.prepare("INSERT INTO tasks(id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at) VALUES (?,?,?,?,?,?,?,?,?,?)");
   // [id, title, est, actual_s, status, comments, created, started, finished, deleted]
   ins.run("a", "Write spec", 30, 45 * 60, "done", "went long", at(10, 8), at(10, 9), at(10, 10), null);
   ins.run("b", "Email triage", 20, 10 * 60, "done", null, at(10, 8), at(10, 11), at(10, 11), null);
@@ -41,6 +41,7 @@ before(async () => {
   ins.run("e", "Old work", 30, 30 * 60, "done", null, at(1, 8), at(1, 9), at(1, 10), null);
   ins.run("f", "Next up", 25, null, "queued", null, at(11, 8), null, null, null);
   ins.run("g", "Doing now", 15, 120, "running", null, at(11, 7), at(11, 9), null, null);
+  w.exec("UPDATE tasks SET planned_minutes = 15 WHERE id = 'a'"); // planned 15, kept pressing +30 to 30; b has no plan (old row)
   w.close();
 
   const db = openDb(path);
@@ -79,8 +80,11 @@ test("day_summary totals focus minutes and counts", async () => {
 test("estimate_accuracy computes per-task and mean ratio", async () => {
   const { data } = await call("estimate_accuracy", { from: day(10), to: day(10) });
   assert.equal(data.count, 2);
-  assert.deepEqual(data.tasks.map((t: { ratio: number }) => t.ratio), [1.5, 0.5]);
-  assert.equal(data.mean_ratio, 1);
+  // a: worked 45 / planned 15 (not the extended 30); b: no plan, falls back to estimated 20
+  assert.deepEqual(data.tasks.map((t: { ratio: number }) => t.ratio), [3, 0.5]);
+  assert.deepEqual(data.tasks.map((t: { planned_minutes: number; extended_minutes: number }) => [t.planned_minutes, t.extended_minutes]), [[15, 15], [20, 0]]);
+  assert.equal(data.mean_ratio, 1.75);
+  assert.equal((await call("list_tasks", { search: "went long" })).data[0].planned_minutes, 15);
 });
 
 test("get_queue orders running, then queued", async () => {
