@@ -192,7 +192,9 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD, local
 const tz = z.string().optional().describe(`IANA time zone for local days, default ${DEFAULT_TZ}`);
 const safe = (f: () => Promise<unknown>) => f().then(out, (e) => ({ ...out({ error: (e as Error).message }), isError: true }));
 
-export function createServer(db: D1Database) {
+export function createServer(db: D1Database, onWrite: () => Promise<void> = async () => {}) {
+  // every successful write pings connected apps (live push); failures throw before onWrite runs
+  const wrote = async <T>(f: () => Promise<T>) => { const r = await f(); await onWrite(); return r; };
   const s = new McpServer({ name: "hyperbolic-mcp", version: "0.1.0" });
   const ro = { readOnlyHint: true };
   s.registerTool("list_tasks", {
@@ -225,18 +227,18 @@ export function createServer(db: D1Database) {
   s.registerTool("add_task", {
     description: `Add an unstarted task to the plan. Without planned_start it flows into the first free gap of the queue; with it, it is pinned to that time. ${placing} Returns the new row.`,
     inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(60).describe("planned length, 5-480, default 60"), planned_start: start.optional(), tz },
-  }, (a) => safe(() => addTask(db, a)));
+  }, (a) => safe(() => wrote(() => addTask(db, a))));
   s.registerTool("move_task", {
     description: `Pin a queued task to a new start time. ${rules} ${placing}`,
     inputSchema: { id, planned_start: start, tz },
-  }, (a) => safe(() => moveTask(db, a)));
+  }, (a) => safe(() => wrote(() => moveTask(db, a))));
   s.registerTool("update_task", {
     description: `Rename a queued task and/or change its planned length (minutes 5-480). ${rules}`,
     inputSchema: { id, title: title.optional(), minutes: minutes.optional() },
-  }, (a) => safe(() => updateTask(db, a)));
+  }, (a) => safe(() => wrote(() => updateTask(db, a))));
   s.registerTool("delete_task", {
     description: `Remove a queued task from the plan (soft delete, syncs to every laptop). ${rules}`,
     inputSchema: { id }, annotations: { destructiveHint: true },
-  }, (a) => safe(() => deleteTask(db, a.id)));
+  }, (a) => safe(() => wrote(() => deleteTask(db, a.id))));
   return s;
 }

@@ -95,7 +95,7 @@ async function getTasks(url: URL, env: Env) {
 
 async function mcp(req: Request, env: Env) {
   // Stateless: a fresh server+transport per request, nothing to leak between callers.
-  const server = createServer(env.DB);
+  const server = createServer(env.DB, () => notifyChanged(env));
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   return transport.handleRequest(req);
