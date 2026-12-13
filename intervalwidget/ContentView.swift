@@ -160,54 +160,46 @@ private struct Action: View {
     }
 }
 
-/// Time left in the current block as separate rounded segments (1 min each; 2 min over 60 min, 5 min over 120, capped at
-/// `maxSegments`). Lit = left, empties from the end (right, or top when `vertical`). Check-ins show as a wider gap.
+/// One plain rectangular bar: the time left in the current block, full at block start, emptying right to left
+/// (bottom to top when `vertical`). Check-ins are thin darker notches carved into it.
 struct SegmentBar: View {
     let timer: IntervalTimerManager
     var vertical = false
-    var thickness: CGFloat = 22
-    var maxSegments = 60
-    var gap: CGFloat = 3
-    var checkInGap: CGFloat = 7
+    var thickness: CGFloat = 14
+    var length: CGFloat? = nil
+    var notch: CGFloat = 1.5
 
     var body: some View {
-        let sec = timer.blockSecondsTotal, left = timer.barLeft
-        let unit = sec > 7200 ? 300.0 : sec > 3600 ? 120.0 : 60.0
-        let n = min(max(Int((sec / unit).rounded(.up)), 1), maxSegments)
-        let wide = Set(timer.barMarks.map { Int(($0 * Double(n)).rounded()) })
-        let gapBefore = { (i: Int) in i == 0 ? 0 : wide.contains(i) ? checkInGap : gap }
-        let gaps = (0..<n).reduce(0) { $0 + gapBefore($1) }
+        let left = timer.barLeft, marks = timer.barMarks
+        let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
         GeometryReader { g in
-            let seg = max(((vertical ? g.size.height : g.size.width) - gaps) / CGFloat(n), 1)
-            let order = vertical ? Array((0..<n).reversed()) : Array(0..<n) // vertical: segment 0 sits at the bottom
-            let cells = ForEach(order, id: \.self) { i in
-                let fill = min(max(left * Double(n) - Double(i), 0), 1)
-                let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                shape.fill(Color(white: 0.15))
-                    .overlay(alignment: vertical ? .bottom : .leading) {
-                        shape.fill(NotchTheme.accent)
-                            .frame(width: vertical ? nil : seg * fill, height: vertical ? seg * fill : nil)
-                            .animation(.linear(duration: 1), value: fill)
-                    }
-                    .clipShape(shape)
-                    .frame(width: vertical ? thickness : seg, height: vertical ? seg : thickness)
-                    .padding(vertical ? .bottom : .leading, gapBefore(i))
+            let len = vertical ? g.size.height : g.size.width
+            ZStack(alignment: vertical ? .bottom : .leading) {
+                shape.fill(Color(red: 0.149, green: 0.149, blue: 0.149))
+                shape.fill(NotchTheme.accent)
+                    .frame(width: vertical ? nil : len * left, height: vertical ? len * left : nil)
+                    .animation(.linear(duration: 1), value: left)
+                ForEach(marks, id: \.self) { m in
+                    Rectangle()
+                        .fill(m <= left ? Color(red: 0.05, green: 0.28, blue: 0.17) : Color(white: 0.07))
+                        .frame(width: vertical ? nil : notch, height: vertical ? notch : nil)
+                        .offset(x: vertical ? 0 : len * m - notch / 2, y: vertical ? -(len * m - notch / 2) : 0)
+                }
             }
-            if vertical { VStack(spacing: 0) { cells } } else { HStack(spacing: 0) { cells } }
+            .clipShape(shape)
         }
-        .frame(width: vertical ? thickness : nil, height: vertical ? nil : thickness)
+        .frame(width: vertical ? thickness : nil, height: vertical ? length : thickness)
     }
 }
 
-/// Big Doto remaining time with the block length small and grey beside it; SF Mono if Doto did not load.
+/// Remaining time in the system font with the block length small and grey beside it.
 struct BlockReadout: View {
     let timer: IntervalTimerManager
-    static let hasDoto = NSFont(name: "Doto", size: 12) != nil
 
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
             Text(timer.formattedRemaining)
-                .font(Self.hasDoto ? .custom("Doto", size: 56).weight(.bold) : .system(size: 52, weight: .bold, design: .monospaced))
+                .font(.system(size: 48, weight: .semibold, design: .rounded).monospacedDigit())
             Text("/ \(timer.formattedBlock)").font(.system(size: 16)).foregroundStyle(.secondary)
         }
         .lineLimit(1).minimumScaleFactor(0.5)
