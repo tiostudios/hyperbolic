@@ -14,13 +14,13 @@ import Observation
 struct QueueTask: Identifiable, Codable {
     let id: UUID
     var name: String
-    var estimateIntervals: Int
+    var minutes: Int
     var taskId: String?
 
-    init(id: UUID = UUID(), name: String, estimateIntervals: Int = 1, taskId: String? = nil) {
+    init(id: UUID = UUID(), name: String, minutes: Int = 30, taskId: String? = nil) {
         self.id = id
         self.name = name
-        self.estimateIntervals = estimateIntervals
+        self.minutes = minutes
         self.taskId = taskId
     }
 }
@@ -36,142 +36,199 @@ final class IntervalTimerManager {
         case review
     }
 
+    static let durations = [30, 60, 90, 120]
+    static let checkInOptions = [5, 10, 15]
+    static let extendMinutes = 30
+    static let promptSeconds = 10
+    static let defaultCheckIn = 10
+
     // MARK: - State
 
     var phase: Phase = .idle
 
-    // Now tab — setup
+    // Start screen
     var taskName: String = ""
-    var intervalCount: Int = 1
-    var intervalDurationMinutes: Int = 15
-    var loadedFromQueue: Bool = false
-
-    var totalMinutes: Int { intervalCount * intervalDurationMinutes }
+    /// Timebox length; the last used value stays selected.
+    var durationMinutes: Int = {
+        let v = UserDefaults.standard.integer(forKey: "lastDuration")
+        return v > 0 ? v : 60
+    }()
+    /// Per task; goes back to 10 whenever a task starts.
+    var checkInMinutes: Int = IntervalTimerManager.defaultCheckIn
 
     // Queue
     var queue: [QueueTask] = []
     var newQueueName: String = ""
-    var newQueueEstimate: Int = 1
+    var newQueueMinutes: Int = 30
+    /// Tiny confirmation after a quick add; clears itself.
+    var addedNote: String? = nil
 
-    // Completed today (from local store)
+    // Today (from local store)
     var completedToday: [HistoryEntry] = []
-    var isLoadingCompleted: Bool = false
 
     // Running state
-    var secondsUntilNextBeep: Int = 0
     var totalSecondsRemaining: Int = 0
     var estimatedTotalSeconds: Int = 0
-    var intervalMinutes: Int = 15
-    var intervalsCompleted: Int = 0
-    var totalIntervals: Int = 1
+    var secondsUntilCheckIn: Int = 0
+    var checkInPrompt: Bool = false
 
-    // task ID for the active task (created on start, updated on review)
+    // task row for the active task
     var activeTaskId: String? = nil
-    // Tracks current session to detect races between async create and cancel/done
+    // Detects races between the async create and cancel/done
     private var currentSessionId: UUID? = nil
 
-    // Precise elapsed time tracking
-    var startedAt: Date? = nil
+    private var startedAt: Date? = nil
+    private var priorSeconds = 0          // worked before this session (resumed tasks)
+    private var endsAt = Date()
+    private var nextCheckInAt = Date()
+    private var promptUntil = Date()
+    private var checkInEvery = 600
+    private var noteTimer: Timer?
     var actualSecondsWorked: Int = 0
 
     // Review
     var reviewDidFinish: Bool = true
+    var reviewPark: Bool = false
     var reviewComment: String = ""
+    var timedOut: Bool = true
     var isSaving: Bool = false
     var saveError: String? = nil
-    var extendCount: Int = 1
 
-    private var beepTimer: Timer?
-    private var countdownTimer: Timer?
+    private var ticker: Timer?
 
-    init() { refreshCompleted() }
+    /// False until the launch restore has looked at the store; Start waits for it.
+    private var restored = false
+
+    init() {
+        Task { await restoreRunning() }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            // Row stays 'running' so the next launch resumes it.
+            MainActor.assumeIsolated {
+                guard let self, self.phase != .idle, let id = self.activeTaskId else { return }
+                try? TaskStore.saveProgress(taskId: id, actualSeconds: self.elapsed())
+            }
+        }
+    }
+
+    /// Newest 'running' row = the task the app was killed under: resume it (or review it if its time ran out).
+    /// Any other 'running' rows are orphans and get paused.
+    private func restoreRunning() async {
+        let rows = (try? TaskStore.fetchRunning()) ?? []
+        for orphan in rows.dropFirst() {
+            let worked = orphan.startedAt.map { min(Int(Date().timeIntervalSince($0)), orphan.estimatedMinutes * 60) } ?? 0
+            try? await TaskStore.pauseEntry(taskId: orphan.id, actualSeconds: max(worked, 0))
+        }
+        await MainActor.run {
+            defer { restored = true; refreshCompleted() }
+            guard phase == .idle, let row = rows.first, let started = row.startedAt else { return }
+            let now = Date()
+            let planned = row.estimatedMinutes * 60
+            taskName = row.title
+            activeTaskId = row.id
+            priorSeconds = 0
+            startedAt = started
+            checkInEvery = Self.defaultCheckIn * 60
+            estimatedTotalSeconds = planned
+            endsAt = started.addingTimeInterval(TimeInterval(planned))
+            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
+            currentSessionId = UUID()
+            if endsAt <= now {
+                enterReview(timedOut: true)
+                actualSecondsWorked = planned
+            } else {
+                totalSecondsRemaining = Int(ceil(endsAt.timeIntervalSince(now)))
+                phase = .running
+                startTicking()
+            }
+        }
+    }
 
     // MARK: - Computed
 
     var isRunning: Bool { phase == .running }
-    var intervalSeconds: Int { intervalMinutes * 60 }
 
-    var intervalProgress: Double {
-        let full = Double(intervalSeconds)
-        guard full > 0 else { return 0 }
-        return min(Double(secondsUntilNextBeep) / full, 1.0)
+    /// Share of the timebox used, 0...1.
+    var progress: Double {
+        guard estimatedTotalSeconds > 0 else { return 0 }
+        return min(max(1 - Double(totalSecondsRemaining) / Double(estimatedTotalSeconds), 0), 1)
     }
 
-    var overallProgress: Double {
-        let full = Double(estimatedTotalSeconds)
-        guard full > 0 else { return 0 }
-        return min(Double(totalSecondsRemaining) / full, 1.0)
+    var formattedRemaining: String {
+        let s = totalSecondsRemaining
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
     }
 
-    var formattedCountdown: String { format(seconds: secondsUntilNextBeep) }
-    var formattedTotalRemaining: String { format(seconds: totalSecondsRemaining) }
+    var checkInMinutesRunning: Int { checkInEvery / 60 }
+    var minutesUntilCheckIn: Int { (secondsUntilCheckIn + 59) / 60 }
 
-    private func format(seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    // MARK: - Stats (Today tab)
+
+    /// Entries that went through review, not the one running now.
+    var reviewedToday: [HistoryEntry] {
+        completedToday.filter { !$0.isPaused && $0.id != activeTaskId && ($0.finished || $0.actualSeconds > 0) }
     }
-
-    // MARK: - Stats
-
-    // Entries that went through review (finished or partial)
-    var reviewedToday: [HistoryEntry] { completedToday.filter { !$0.isPaused } }
-    // Entries that were paused mid-session (shown in queue for resuming)
     var pausedToday: [HistoryEntry] { completedToday.filter { $0.isPaused } }
-
-    var totalSecondsWorked: Int { reviewedToday.reduce(0) { $0 + $1.actualSeconds } }
-    var finishedCount: Int { reviewedToday.filter(\.finished).count }
-    var totalBudgetMinutes: Int {
-        // Queue: full estimate (not started)
-        let queued = queue.reduce(0) { $0 + $1.estimateIntervals * intervalDurationMinutes }
-        // Paused: remaining minutes
-        let paused = pausedToday.reduce(0) { $0 + $1.remainingMinutes }
-        // Partial (reviewed but not finished): remaining minutes
-        let partial = reviewedToday.filter { !$0.finished }.reduce(0) { $0 + $1.remainingMinutes }
-        // Finished tasks contribute 0 — they're done
-        return queued + paused + partial
+    var doneCount: Int { reviewedToday.filter(\.finished).count }
+    var notDoneCount: Int { reviewedToday.count - doneCount }
+    var focusedSeconds: Int { completedToday.filter { $0.id != activeTaskId }.reduce(0) { $0 + $1.actualSeconds } }
+    /// Mean actual/estimate over reviewed tasks.
+    var overEstimate: Double? {
+        let r = reviewedToday.filter { $0.estimatedMinutes > 0 && $0.actualSeconds > 0 }
+        guard !r.isEmpty else { return nil }
+        return r.reduce(0.0) { $0 + Double($1.actualSeconds) / 60 / Double($1.estimatedMinutes) } / Double(r.count)
+    }
+    var plannedMinutes: Int {
+        queue.reduce(0) { $0 + $1.minutes } + pausedToday.reduce(0) { $0 + $1.remainingMinutes }
     }
 
     // MARK: - Start
 
     func start() {
-        self.intervalMinutes = intervalDurationMinutes
-        self.totalIntervals = intervalCount
-        self.intervalsCompleted = 0
-        self.reviewComment = ""
-        self.reviewDidFinish = true
-        self.saveError = nil
-        self.activeTaskId = nil
+        UserDefaults.standard.set(durationMinutes, forKey: "lastDuration")
+        begin(name: taskName, minutes: durationMinutes, taskId: nil, prior: 0)
+    }
 
-        startedAt = Date()
-        actualSecondsWorked = 0
-        phase = .running
+    func startQueued(_ task: QueueTask) {
+        guard phase == .idle else { return }
+        queue.removeAll { $0.id == task.id }
+        begin(name: task.name, minutes: task.minutes, taskId: task.taskId, prior: 0)
+    }
 
-        secondsUntilNextBeep = intervalSeconds
-        estimatedTotalSeconds = totalIntervals * intervalSeconds
+    func resume(_ entry: HistoryEntry) {
+        begin(name: entry.task, minutes: max(entry.remainingMinutes, 5), taskId: entry.id, prior: entry.actualSeconds)
+    }
+
+    private func begin(name: String, minutes: Int, taskId: String?, prior: Int) {
+        guard phase == .idle, restored else { return }  // never a second running row
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let title = trimmed.isEmpty ? "Untitled" : trimmed
+        taskName = title
+        reviewComment = ""; reviewDidFinish = true; reviewPark = false; saveError = nil
+        activeTaskId = taskId
+        priorSeconds = prior
+
+        let now = Date()
+        startedAt = now
+        checkInEvery = checkInMinutes * 60
+        checkInMinutes = Self.defaultCheckIn
+        estimatedTotalSeconds = minutes * 60
         totalSecondsRemaining = estimatedTotalSeconds
-        startCountdown()
+        endsAt = now.addingTimeInterval(TimeInterval(estimatedTotalSeconds))
+        nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
+        secondsUntilCheckIn = checkInEvery
+        checkInPrompt = false
+        phase = .running
+        startTicking()
 
-        beepTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(intervalSeconds), repeats: false) { [weak self] _ in
-            self?.onIntervalEnd()
-        }
-
-        // Local store — reuse row if loaded from queue, otherwise create new
-        let name = taskName.isEmpty ? "Untitled" : taskName
-        let estMin = totalMinutes
         let sid = UUID()
         currentSessionId = sid
-        let existingPageId = activeTaskId
-
         Task {
             do {
-                if let pageId = existingPageId {
-                    // Queue task — mark as started in local store
-                    try await TaskStore.markStarted(taskId: pageId)
-                    // activeTaskId is already set
+                if let taskId {
+                    try await TaskStore.markStarted(taskId: taskId)
                 } else {
-                    // New task — create local store row
-                    let pageId = try await TaskStore.createEntry(
-                        task: name, estimatedMinutes: estMin
-                    )
+                    let pageId = try await TaskStore.createEntry(task: title, estimatedMinutes: minutes)
                     await MainActor.run {
                         if self.currentSessionId == sid {
                             self.activeTaskId = pageId
@@ -186,135 +243,120 @@ final class IntervalTimerManager {
         }
     }
 
-    // MARK: - Queue → pre-fill Now
+    // MARK: - Running
 
-    func loadFromQueue(_ task: QueueTask) {
-        taskName = task.name
-        intervalCount = task.estimateIntervals
-        loadedFromQueue = true
-        activeTaskId = task.taskId  // reuse the local store row
-        queue.removeAll { $0.id == task.id }
+    private func elapsed() -> Int {
+        priorSeconds + (startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0)
     }
 
-    func backToQueue() {
-        taskName = ""
-        intervalCount = 1
-        loadedFromQueue = false
+    private func tick() {
+        let now = Date()
+        totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
+        if totalSecondsRemaining == 0 { timeIsUp(); return }
+        secondsUntilCheckIn = max(0, Int(ceil(nextCheckInAt.timeIntervalSince(now))))
+        if now >= nextCheckInAt {
+            beep()
+            checkInPrompt = true
+            promptUntil = now.addingTimeInterval(TimeInterval(Self.promptSeconds))
+            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
+        }
+        if checkInPrompt && now >= promptUntil { checkInPrompt = false }
     }
 
-    // MARK: - Cancel / Finish Early
+    func dismissCheckIn() { checkInPrompt = false }
 
+    private func timeIsUp() {
+        beep()
+        enterReview(timedOut: true)
+    }
+
+    func finishEarly() { enterReview(timedOut: false) }
+
+    private func enterReview(timedOut: Bool) {
+        actualSecondsWorked = elapsed()
+        stopTicking()
+        checkInPrompt = false
+        self.timedOut = timedOut
+        reviewDidFinish = true
+        reviewPark = false
+        phase = .review
+    }
+
+    /// +30 min, from the running view or from review.
+    func extend() {
+        let now = Date()
+        let fromReview = phase == .review
+        let extra = Self.extendMinutes * 60
+        if fromReview {
+            endsAt = now.addingTimeInterval(TimeInterval(extra))
+            estimatedTotalSeconds = (startedAt.map { Int(now.timeIntervalSince($0)) } ?? 0) + extra
+            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
+        } else {
+            endsAt = endsAt.addingTimeInterval(TimeInterval(extra))
+            estimatedTotalSeconds += extra
+        }
+        totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
+        phase = .running
+        startTicking()
+    }
+
+    /// Stop: parks the task in the queue as paused (Resume there).
     func cancel() {
-        let elapsed = startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        currentSessionId = nil   // invalidate — orphan create will self-archive
-        stopTimers()
+        let secs = elapsed()
+        currentSessionId = nil   // an orphaned create will archive itself
+        stopTicking()
+        checkInPrompt = false
         let pageId = activeTaskId
         startedAt = nil
-        actualSecondsWorked = 0
         activeTaskId = nil
+        taskName = ""
         phase = .idle
 
-        guard elapsed > 0 else { refreshCompleted(); return }
-
+        guard secs > 0 else { refreshCompleted(); return }
         Task {
-            // If pageId is still nil, the create task is in-flight — wait briefly for it
+            // The create may still be in flight: wait briefly for the id.
             var resolvedId = pageId
             if resolvedId == nil {
-                // Poll for up to 5 seconds in case create is still in-flight
                 for _ in 0..<10 {
-                    try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s
+                    try? await Task.sleep(nanoseconds: 500_000_000)
                     resolvedId = await MainActor.run { self.activeTaskId }
                     if resolvedId != nil { break }
                 }
             }
             if let id = resolvedId, currentSessionId == nil {
-                // Session is confirmed ended — mark as cancelled
-                try? await TaskStore.pauseEntry(
-                    taskId: id,
-                    actualSeconds: elapsed
-                )
-                // Clear the lingering ID set by the late create task
+                try? await TaskStore.pauseEntry(taskId: id, actualSeconds: secs)
                 await MainActor.run { self.activeTaskId = nil }
             }
             await MainActor.run { self.refreshCompleted() }
         }
     }
 
-    func extend() {
-        // Resume timer with extra intervals — keeps startedAt so total time accumulates
-        let extra = extendCount
-        totalIntervals += extra
-        estimatedTotalSeconds = totalIntervals * intervalSeconds
-        totalSecondsRemaining = extra * intervalSeconds
-        secondsUntilNextBeep = intervalSeconds
-        extendCount = 1
-        phase = .running
-        startCountdown()
-
-        beepTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(intervalSeconds), repeats: false) { [weak self] _ in
-            self?.onIntervalEnd()
-        }
-    }
-
-    func finishEarly() {
-        actualSecondsWorked = startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        currentSessionId = nil   // will be handled by submitReview/skipReview
-        stopTimers()
-        reviewDidFinish = true
-        phase = .review
-    }
-
-    // MARK: - Interval completion
-
-    private func onIntervalEnd() {
-        beep()
-        intervalsCompleted += 1
-
-        if intervalsCompleted >= totalIntervals {
-            actualSecondsWorked = startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-            stopTimers()
-            phase = .review
-        } else {
-            secondsUntilNextBeep = intervalSeconds
-            beepTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(intervalSeconds), repeats: false) { [weak self] _ in
-                self?.onIntervalEnd()
-            }
-        }
-    }
-
-    // MARK: - Restart partial task from history
-
-    func restartPartial(_ entry: HistoryEntry) {
-        taskName = entry.task
-        // Set intervals based on remaining minutes and current interval duration
-        let remaining = entry.remainingMinutes
-        intervalCount = max(Int(ceil(Double(remaining) / Double(intervalDurationMinutes))), 1)
-    }
-
     // MARK: - Review (updates existing local store row)
 
-    func submitReview() {
+    func submitReview(startNext: Bool = false) {
         isSaving = true
         saveError = nil
 
         let pageId = activeTaskId
         let finished = reviewDidFinish
+        let park = reviewPark && !finished
         let comments = reviewComment
-        let actualSecs = actualSecondsWorked
+        let secs = actualSecondsWorked
 
         Task {
             do {
                 if let pageId {
-                    try await TaskStore.updateEntry(
-                        taskId: pageId,
-                        actualSeconds: actualSecs,
-                        finished: finished,
-                        comments: comments
-                    )
+                    if park {
+                        try await TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs)
+                    } else {
+                        try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
+                    }
                 }
                 await MainActor.run {
                     self.isSaving = false
+                    let next = startNext ? self.queue.first : nil
                     self.finishReview()
+                    if let next { self.startQueued(next) }
                     self.refreshCompleted()
                 }
             } catch {
@@ -326,18 +368,11 @@ final class IntervalTimerManager {
         }
     }
 
-    func skipReview() {
-        finishReview()
-        refreshCompleted()
-    }
-
     private func finishReview() {
         reviewComment = ""
         reviewDidFinish = true
-        extendCount = 1
+        reviewPark = false
         taskName = ""
-        intervalCount = 1
-        loadedFromQueue = false
         currentSessionId = nil
         activeTaskId = nil
         startedAt = nil
@@ -347,25 +382,21 @@ final class IntervalTimerManager {
 
     // MARK: - Queue management
 
-    func addToQueue() {
-        let name = newQueueName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-        let estIntervals = newQueueEstimate
-        let estMin = estIntervals * intervalDurationMinutes
-        let task = QueueTask(name: name, estimateIntervals: estIntervals)
-        let taskId = task.id
+    /// Adds to the queue; returns false for an empty name. Works while a task runs.
+    @discardableResult
+    func addToQueue(name raw: String, minutes: Int) -> Bool {
+        let name = raw.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return false }
+        let task = QueueTask(name: name, minutes: minutes)
+        let localId = task.id
         queue.append(task)
-        newQueueName = ""
-        newQueueEstimate = 1
+        flash("Added to queue · \(queue.count) waiting")
 
-        // Sync to local store immediately
         Task {
             do {
-                let pageId = try await TaskStore.createEntry(
-                    task: name, estimatedMinutes: estMin, isQueued: true
-                )
+                let pageId = try await TaskStore.createEntry(task: name, estimatedMinutes: minutes, isQueued: true)
                 await MainActor.run {
-                    if let idx = self.queue.firstIndex(where: { $0.id == taskId }) {
+                    if let idx = self.queue.firstIndex(where: { $0.id == localId }) {
                         self.queue[idx].taskId = pageId
                     }
                 }
@@ -373,6 +404,17 @@ final class IntervalTimerManager {
                 print("Task store queue sync failed: \(error)")
             }
         }
+        return true
+    }
+
+    func addFromQueueField() {
+        if addToQueue(name: newQueueName, minutes: newQueueMinutes) { newQueueName = "" }
+    }
+
+    private func flash(_ text: String) {
+        addedNote = text
+        noteTimer?.invalidate()
+        noteTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.addedNote = nil }
     }
 
     func removeFromQueue(id: UUID) {
@@ -384,15 +426,12 @@ final class IntervalTimerManager {
 
     func deleteCompleted(entry: HistoryEntry) {
         completedToday.removeAll { $0.id == entry.id }
-        Task {
-            try? await TaskStore.archiveEntry(taskId: entry.id)
-        }
+        Task { try? await TaskStore.archiveEntry(taskId: entry.id) }
     }
 
-    // MARK: - Fetch completed today from local store
+    // MARK: - Fetch from local store
 
     func refreshCompleted() {
-        isLoadingCompleted = true
         Task {
             do {
                 let entries = try await TaskStore.fetchTodayEntries()
@@ -400,44 +439,31 @@ final class IntervalTimerManager {
                 await MainActor.run {
                     self.completedToday = entries
                     self.applyQueued(queued)
-                    self.isLoadingCompleted = false
                 }
-            } catch {
-                await MainActor.run { self.isLoadingCompleted = false }
-            }
+            } catch {}
         }
     }
 
     /// The DB 'queued' rows are the source of truth (so a queue synced from another laptop shows up);
-    /// keep rows still being created (no taskId yet) and skip the one loaded into the Now tab.
+    /// keep rows still being created (no taskId yet) and skip the one that is running.
     private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int)]) {
         let existing = Dictionary(queue.compactMap { t in t.taskId.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         let fromDB = rows.filter { $0.id != activeTaskId }.map { r in
-            existing[r.id] ?? QueueTask(name: r.title,
-                                        estimateIntervals: max(1, r.estimatedMinutes / max(intervalDurationMinutes, 1)),
-                                        taskId: r.id)
+            existing[r.id] ?? QueueTask(name: r.title, minutes: max(r.estimatedMinutes, 1), taskId: r.id)
         }
         queue = fromDB + queue.filter { $0.taskId == nil }
     }
 
     // MARK: - Timer internals
 
-    private func startCountdown() {
-        countdownTimer?.invalidate()
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.secondsUntilNextBeep > 0 { self.secondsUntilNextBeep -= 1 }
-            if self.totalSecondsRemaining > 0 { self.totalSecondsRemaining -= 1 }
-        }
+    private func startTicking() {
+        ticker?.invalidate()
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common)
+        ticker = t
     }
 
-    private func stopTimers() {
-        beepTimer?.invalidate(); beepTimer = nil
-        countdownTimer?.invalidate(); countdownTimer = nil
-        secondsUntilNextBeep = 0
-        totalSecondsRemaining = 0
-    }
+    private func stopTicking() { ticker?.invalidate(); ticker = nil }
 
     private func beep() { NSSound(named: "Glass")?.play() }
-
 }

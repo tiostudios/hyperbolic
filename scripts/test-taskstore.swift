@@ -168,6 +168,12 @@ import SQLite3
         let e2 = try await TaskStore.fetchTodayEntries()
         assert(e2.count == 2)
 
+        let running = try TaskStore.fetchRunning()
+        assert(running.count == 1 && running[0].id == direct && running[0].estimatedMinutes == 5 && running[0].startedAt != nil)
+        try TaskStore.saveProgress(taskId: direct, actualSeconds: 42)
+        let kept = try await TaskStore.fetchTodayEntries().first { $0.id == direct }!
+        assert(kept.actualSeconds == 42 && !kept.finished && !kept.isPaused, "saveProgress keeps running")
+
         try await TaskStore.archiveEntry(taskId: q)
         let after = try await TaskStore.fetchTodayEntries()
         assert(after.count == 1 && after[0].id == direct)
