@@ -1,8 +1,10 @@
 #!/bin/sh
-# Compiles TaskStore.swift + SyncClient.swift with the tests (asserts on, -Onone) and runs each mode.
+# Compiles the store, sync and timer manager with the tests (asserts on, -Onone, app's MainActor default) and runs each mode.
 set -e
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift "$out/src/"
-swiftc -parse-as-library -Onone -module-name intervalwidget "$out/src/test.swift" "$out/src/TaskStore.swift" "$out/src/SyncClient.swift" -o "$out/t" 2>&1
-"$out/t"; "$out/t" migrate; "$out/t" sync
+mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift intervalwidget/IntervalTimerManager.swift "$out/src/"
+swiftc -parse-as-library -Onone -module-name intervalwidget -default-isolation MainActor \
+  -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances \
+  "$out/src"/*.swift -o "$out/t" 2>&1
+for mode in roundtrip migrate migrate3 sync runs; do "$out/t" $mode; done

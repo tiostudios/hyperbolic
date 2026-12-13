@@ -71,14 +71,13 @@ final class IntervalTimerManager {
 
     // task row for the active task
     var activeTaskId: String? = nil
-    // Detects races between the async create and cancel/done
-    private var currentSessionId: UUID? = nil
 
+    /// The run lives in its tasks row: started_at (backdated by prior work, so elapsed = now - startedAt),
+    /// estimated_minutes (end = start + estimate) and check_in_minutes (beeps at start + k*checkIn).
     private var startedAt: Date? = nil
-    private var priorSeconds = 0          // worked before this session (resumed tasks)
-    private var endsAt = Date()
-    private var nextCheckInAt = Date()
+    private var endsAt: Date { (startedAt ?? Date()).addingTimeInterval(TimeInterval(estimatedTotalSeconds)) }
     private var checkInEvery = 600
+    private var checkInsDone = 0
     private var noteTimer: Timer?
     var actualSecondsWorked: Int = 0
 
@@ -96,7 +95,7 @@ final class IntervalTimerManager {
     private var restored = false
 
     init() {
-        Task { await restoreRunning() }
+        Task { syncRunning(); restored = true; refreshCompleted() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             // Row stays 'running' so the next launch resumes it.
             MainActor.assumeIsolated {
@@ -106,36 +105,28 @@ final class IntervalTimerManager {
         }
     }
 
-    /// Newest 'running' row = the task the app was killed under: resume it (or review it if its time ran out).
-    /// Any other 'running' rows are orphans and get paused.
-    private func restoreRunning() async {
-        let rows = (try? TaskStore.fetchRunning()) ?? []
-        for orphan in rows.dropFirst() {
-            let worked = orphan.startedAt.map { min(Int(Date().timeIntervalSince($0)), orphan.estimatedMinutes * 60) } ?? 0
-            try? await TaskStore.pauseEntry(taskId: orphan.id, actualSeconds: max(worked, 0))
+    /// The newest 'running' row is the live run on every laptop: show it (or review it if its time ran out).
+    /// Older 'running' rows (a relaunch orphan, a run started elsewhere) get paused. Runs at launch and after every pull.
+    func syncRunning() {
+        guard let rows = try? TaskStore.fetchRunning() else { return }
+        if let newest = rows.first, rows.count > 1 {
+            do { try TaskStore.pauseRunning(except: newest.id) } catch { print("Pause extra runs failed: \(error)") }
         }
-        await MainActor.run {
-            defer { restored = true; refreshCompleted() }
-            guard phase == .idle, let row = rows.first, let started = row.startedAt else { return }
-            let now = Date()
-            let planned = row.estimatedMinutes * 60
-            taskName = row.title
-            activeTaskId = row.id
-            priorSeconds = 0
-            startedAt = started
-            checkInEvery = Self.defaultCheckIn * 60
-            estimatedTotalSeconds = planned
-            endsAt = started.addingTimeInterval(TimeInterval(planned))
-            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
-            currentSessionId = UUID()
-            if endsAt <= now {
-                enterReview(timedOut: true)
-                actualSecondsWorked = planned
-            } else {
-                totalSecondsRemaining = Int(ceil(endsAt.timeIntervalSince(now)))
-                phase = .running
-                startTicking()
-            }
+        guard phase != .review else { return }  // never yank an open review; the next sync after it closes adopts
+        guard let row = rows.first, let started = row.startedAt else {
+            if phase == .running { stopTicking(); clearRun() }  // stopped or finished on another laptop
+            return
+        }
+        taskName = row.title
+        activeTaskId = row.id
+        startedAt = started
+        estimatedTotalSeconds = row.estimatedMinutes * 60
+        checkInEvery = max(row.checkInMinutes ?? Self.defaultCheckIn, 1) * 60
+        if endsAt <= Date() {
+            enterReview(timedOut: true)
+            actualSecondsWorked = estimatedTotalSeconds
+        } else {
+            showRunning()
         }
     }
 
@@ -191,65 +182,48 @@ final class IntervalTimerManager {
     }
 
     func resume(_ entry: HistoryEntry) {
-        begin(name: entry.task, minutes: max(entry.remainingMinutes, 5), taskId: entry.id, prior: entry.actualSeconds)
+        begin(name: entry.task, minutes: entry.actualMinutes + max(entry.remainingMinutes, 5), taskId: entry.id, prior: entry.actualSeconds)
     }
 
+    /// `minutes` is the whole estimate; `prior` seconds already worked backdate the start.
     private func begin(name: String, minutes: Int, taskId: String?, prior: Int) {
         guard phase == .idle, restored else { return }  // never a second running row
         beep("Hero")  // cheerful "you're on" cue
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
-        taskName = title
         reviewComment = ""; reviewDidFinish = true; reviewPark = false; saveError = nil
-        activeTaskId = taskId
-        priorSeconds = prior
-
-        let now = Date()
-        startedAt = now
-        checkInEvery = checkInMinutes * 60
-        checkInMinutes = Self.defaultCheckIn
-        estimatedTotalSeconds = minutes * 60
-        totalSecondsRemaining = estimatedTotalSeconds
-        endsAt = now.addingTimeInterval(TimeInterval(estimatedTotalSeconds))
-        nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
-        phase = .running
-        startTicking()
-
-        let sid = UUID()
-        currentSessionId = sid
-        Task {
-            do {
-                if let taskId {
-                    try await TaskStore.markStarted(taskId: taskId)
-                } else {
-                    let pageId = try await TaskStore.createEntry(task: title, estimatedMinutes: minutes)
-                    await MainActor.run {
-                        if self.currentSessionId == sid {
-                            self.activeTaskId = pageId
-                        } else {
-                            Task { try? await TaskStore.archiveEntry(taskId: pageId) }
-                        }
-                    }
-                }
-            } catch {
-                print("Task store sync failed: \(error)")
-            }
+        do {
+            _ = try TaskStore.startRun(id: taskId, title: title, estimatedMinutes: minutes,
+                                       startedAt: Date().addingTimeInterval(-TimeInterval(prior)), checkInMinutes: checkInMinutes)
+        } catch {
+            print("Task store start failed: \(error)")
+            return
         }
+        checkInMinutes = Self.defaultCheckIn
+        syncRunning()
     }
 
     // MARK: - Running
 
     private func elapsed() -> Int {
-        priorSeconds + (startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0)
+        startedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
+    }
+
+    private func showRunning() {
+        checkInsDone = elapsed() / checkInEvery
+        totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSinceNow)))
+        phase = .running
+        startTicking()
     }
 
     private func tick() {
         let now = Date()
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
         if totalSecondsRemaining == 0 { timeIsUp(); return }
-        if now >= nextCheckInAt { // just the sound; the marks on the bar are the only visual
+        let due = elapsed() / checkInEvery
+        if due > checkInsDone { // just the sound; the marks on the bar are the only visual
+            checkInsDone = due
             beep("Ping")
-            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
         }
     }
 
@@ -269,52 +243,32 @@ final class IntervalTimerManager {
         phase = .review
     }
 
-    /// +30 min, from the running view or from review.
+    /// +30 min, from the running view or from review (then 30 min from now, rounded up to whole minutes).
     func extend() {
-        let now = Date()
-        let fromReview = phase == .review
         let extra = Self.extendMinutes * 60
-        if fromReview {
-            endsAt = now.addingTimeInterval(TimeInterval(extra))
-            estimatedTotalSeconds = (startedAt.map { Int(now.timeIntervalSince($0)) } ?? 0) + extra
-            nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
-        } else {
-            endsAt = endsAt.addingTimeInterval(TimeInterval(extra))
-            estimatedTotalSeconds += extra
+        estimatedTotalSeconds = (phase == .review ? (elapsed() + 59) / 60 * 60 : estimatedTotalSeconds) + extra
+        if let id = activeTaskId {
+            do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
         }
-        totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
-        phase = .running
-        startTicking()
+        showRunning()
     }
 
     /// Stop: parks the task in the queue as paused (Resume there).
     func cancel() {
         let secs = elapsed()
-        currentSessionId = nil   // an orphaned create will archive itself
         stopTicking()
-        let pageId = activeTaskId
+        if let id = activeTaskId {
+            do { try TaskStore.pauseEntry(taskId: id, actualSeconds: secs) } catch { print("Stop save failed: \(error)") }
+        }
+        clearRun()
+        refreshCompleted()
+    }
+
+    private func clearRun() {
         startedAt = nil
         activeTaskId = nil
         taskName = ""
         phase = .idle
-
-        guard secs > 0 else { refreshCompleted(); return }
-        Task {
-            // The create may still be in flight: wait briefly for the id.
-            var resolvedId = pageId
-            if resolvedId == nil {
-                for _ in 0..<10 {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    resolvedId = await MainActor.run { self.activeTaskId }
-                    if resolvedId != nil { break }
-                }
-            }
-            if let id = resolvedId, currentSessionId == nil {
-                try? await TaskStore.pauseEntry(taskId: id, actualSeconds: secs)
-                await MainActor.run { self.activeTaskId = nil }
-            }
-            await MainActor.run { self.refreshCompleted() }
-        }
     }
 
     // MARK: - Review (updates existing local store row)
@@ -333,7 +287,7 @@ final class IntervalTimerManager {
             do {
                 if let pageId {
                     if park {
-                        try await TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs, comments: comments)
+                        try TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs, comments: comments)
                     } else {
                         try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
                     }
@@ -342,7 +296,7 @@ final class IntervalTimerManager {
                     self.isSaving = false
                     let next = startNext ? self.queue.first : nil
                     self.finishReview()
-                    if let next { self.startQueued(next) }
+                    if let next { self.startQueued(next) } else { self.syncRunning() }
                     self.refreshCompleted()
                 }
             } catch {
@@ -358,12 +312,8 @@ final class IntervalTimerManager {
         reviewComment = ""
         reviewDidFinish = true
         reviewPark = false
-        taskName = ""
-        currentSessionId = nil
-        activeTaskId = nil
-        startedAt = nil
         actualSecondsWorked = 0
-        phase = .idle
+        clearRun()
     }
 
     // MARK: - Queue management

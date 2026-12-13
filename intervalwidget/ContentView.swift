@@ -168,7 +168,6 @@ struct TimeBar: View {
     var body: some View {
         let left = 1 - timer.progress
         let total = max(timer.estimatedTotalSeconds / 60, 1), every = timer.checkInMinutesRunning
-        // shortcut: marks count from the start; after +30 or a resume the real check-ins can sit off the grid.
         let marks = every > 0 && total / every <= 60 ? Array(stride(from: every, to: total, by: every)) : []
         GeometryReader { g in
             let len = vertical ? g.size.height : g.size.width
