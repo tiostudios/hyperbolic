@@ -41,28 +41,28 @@ nonisolated enum TaskStore {
     static func createEntry(task: String, estimatedMinutes: Int, isQueued: Bool = false) async throws -> String {
         let id = UUID().uuidString
         let now = iso(Date())
-        try run("""
-            INSERT INTO tasks(id,title,estimated_minutes,status,created_at,started_at)
-            VALUES(?,?,?,?,?,?)
-            """, [id, task, estimatedMinutes, isQueued ? "queued" : "running", now, isQueued ? nil : now])
+        try write("""
+            INSERT INTO tasks(id,title,estimated_minutes,status,created_at,started_at,updated_at,dirty)
+            VALUES(?,?,?,?,?,?,?,1)
+            """, [id, task, estimatedMinutes, isQueued ? "queued" : "running", now, isQueued ? nil : now, stamp()])
         return id
     }
 
     static func updateEntry(taskId: String, actualSeconds: Int, finished: Bool, comments: String) async throws {
-        try run("UPDATE tasks SET actual_seconds=?, status=?, comments=?, finished_at=? WHERE id=?",
-                [actualSeconds, finished ? "done" : "not_done", comments, iso(Date()), taskId])
+        try write("UPDATE tasks SET actual_seconds=?, status=?, comments=?, finished_at=?, updated_at=?, dirty=1 WHERE id=?",
+                 [actualSeconds, finished ? "done" : "not_done", comments, iso(Date()), stamp(), taskId])
     }
 
     static func markStarted(taskId: String) async throws {
-        try run("UPDATE tasks SET status='running', started_at=? WHERE id=?", [iso(Date()), taskId])
+        try write("UPDATE tasks SET status='running', started_at=?, updated_at=?, dirty=1 WHERE id=?", [iso(Date()), stamp(), taskId])
     }
 
     static func pauseEntry(taskId: String, actualSeconds: Int) async throws {
-        try run("UPDATE tasks SET actual_seconds=?, status='paused' WHERE id=?", [actualSeconds, taskId])
+        try write("UPDATE tasks SET actual_seconds=?, status='paused', updated_at=?, dirty=1 WHERE id=?", [actualSeconds, stamp(), taskId])
     }
 
     static func archiveEntry(taskId: String) async throws {
-        try run("UPDATE tasks SET deleted_at=? WHERE id=?", [iso(Date()), taskId])
+        try write("UPDATE tasks SET deleted_at=?, updated_at=?, dirty=1 WHERE id=?", [iso(Date()), stamp(), taskId])
     }
 
     static func fetchTodayEntries() async throws -> [HistoryEntry] {
@@ -84,7 +84,50 @@ nonisolated enum TaskStore {
         }
     }
 
+    /// Queued rows (the queue lives in these; synced from other laptops too).
+    static func fetchQueued() async throws -> [(id: String, title: String, estimatedMinutes: Int)] {
+        try query("SELECT id,title,estimated_minutes FROM tasks WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at",
+                  []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2))) }
+    }
+
+    // MARK: - Sync
+
+    /// Called after every local write (SyncClient debounces and pushes).
+    nonisolated(unsafe) static var onWrite: (() -> Void)?
+
+    static func fetchDirty(limit: Int = 500) throws -> [SyncRow] {
+        try query("SELECT \(SyncRow.columns) FROM tasks WHERE dirty=1 ORDER BY updated_at LIMIT ?", [limit], SyncRow.init)
+    }
+
+    /// Clears dirty only where updated_at is unchanged since the push, so edits made mid-flight stay dirty.
+    static func clearDirty(_ rows: [SyncRow]) throws {
+        for r in rows { try run("UPDATE tasks SET dirty=0 WHERE id=? AND updated_at=?", [r.id, r.updated_at]) }
+    }
+
+    /// Last-write-wins: a remote row only lands if strictly newer than the local one (dirty or not).
+    static func upsertRemote(_ rows: [SyncRow]) throws {
+        for r in rows {
+            // shortcut: a row the CHECK constraint rejects is skipped so one bad row can't wedge every pull.
+            try? run("""
+                INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)
+                ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes,
+                  actual_seconds=excluded.actual_seconds, status=excluded.status, comments=excluded.comments,
+                  created_at=excluded.created_at, started_at=excluded.started_at, finished_at=excluded.finished_at,
+                  deleted_at=excluded.deleted_at, updated_at=excluded.updated_at, dirty=0
+                WHERE excluded.updated_at > tasks.updated_at
+                """, [r.id, r.title, r.estimated_minutes, r.actual_seconds, r.status, r.comments,
+                      r.created_at, r.started_at, r.finished_at, r.deleted_at, r.updated_at])
+        }
+    }
+
     // MARK: - SQLite plumbing
+
+    private static func write(_ sql: String, _ args: [Any?]) throws { try run(sql, args); onWrite?() }
+    /// Millisecond UTC; fixed width so SQL string comparison matches time order.
+    private static func stamp() -> String {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date())
+    }
 
     // Fixed-width UTC so string comparison in SQL matches time order.
     private static func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
@@ -105,8 +148,10 @@ nonisolated enum TaskStore {
         guard sqlite3_open(dbURL.path, &handle) == SQLITE_OK else { db = handle; defer { sqlite3_close(handle); db = nil }; throw err() }
         db = handle
         sqlite3_busy_timeout(handle, 5000) // the MCP server reads/writes the same file
+        // v1 -> v2: ALTER needs a default for NOT NULL; backfill then pins real values.
         let ddl = """
             PRAGMA journal_mode=WAL;
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS tasks(
               id TEXT PRIMARY KEY,
               title TEXT NOT NULL,
@@ -117,11 +162,28 @@ nonisolated enum TaskStore {
               created_at TEXT NOT NULL,
               started_at TEXT,
               finished_at TEXT,
-              deleted_at TEXT
+              deleted_at TEXT,
+              updated_at TEXT NOT NULL DEFAULT '',
+              dirty INTEGER NOT NULL DEFAULT 0
             );
-            PRAGMA user_version = 1;
+            COMMIT;
             """
         guard sqlite3_exec(handle, ddl, nil, nil, nil) == SQLITE_OK else { let e = err(); sqlite3_close(handle); db = nil; throw e }
+        var s: OpaquePointer?
+        sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
+        let version = sqlite3_column_int(s, 0); sqlite3_finalize(s)
+        if version < 2 {
+            let up = """
+                BEGIN IMMEDIATE;
+                \(version == 1 ? "ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''; ALTER TABLE tasks ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;" : "")
+                UPDATE tasks SET updated_at = substr(coalesce(finished_at,started_at,created_at),1,19)||'.000Z', dirty=1 WHERE updated_at='';
+                PRAGMA user_version = 2;
+                COMMIT;
+                """
+            guard sqlite3_exec(handle, up, nil, nil, nil) == SQLITE_OK else {
+                let e = err(); sqlite3_exec(handle, "ROLLBACK", nil, nil, nil); sqlite3_close(handle); db = nil; throw e
+            }
+        }
     }
 
     private static func prepare(_ sql: String, _ args: [Any?]) throws -> OpaquePointer {
@@ -152,5 +214,41 @@ nonisolated enum TaskStore {
         var out: [T] = []
         while sqlite3_step(s) == SQLITE_ROW { out.append(row(s)) }
         return out
+    }
+}
+
+/// One task row on the wire (snake_case = JSON keys = column names). Nils encode as JSON null.
+nonisolated struct SyncRow: Codable, Equatable {
+    var id, title: String
+    var estimated_minutes, actual_seconds: Int
+    var status, comments, created_at: String
+    var started_at, finished_at, deleted_at: String?
+    var updated_at: String
+
+    static let columns = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at"
+
+    init(id: String, title: String, estimated_minutes: Int = 10, actual_seconds: Int = 0, status: String = "queued",
+         comments: String = "", created_at: String, started_at: String? = nil, finished_at: String? = nil,
+         deleted_at: String? = nil, updated_at: String) {
+        self.id = id; self.title = title; self.estimated_minutes = estimated_minutes; self.actual_seconds = actual_seconds
+        self.status = status; self.comments = comments; self.created_at = created_at; self.started_at = started_at
+        self.finished_at = finished_at; self.deleted_at = deleted_at; self.updated_at = updated_at
+    }
+
+    init(_ s: OpaquePointer) {
+        func t(_ i: Int32) -> String? { sqlite3_column_text(s, i).map { String(cString: $0) } }
+        self.init(id: t(0)!, title: t(1)!, estimated_minutes: Int(sqlite3_column_int64(s, 2)),
+                  actual_seconds: Int(sqlite3_column_int64(s, 3)), status: t(4)!, comments: t(5)!, created_at: t(6)!,
+                  started_at: t(7), finished_at: t(8), deleted_at: t(9), updated_at: t(10)!)
+    }
+
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(title, forKey: .title)
+        try c.encode(estimated_minutes, forKey: .estimated_minutes); try c.encode(actual_seconds, forKey: .actual_seconds)
+        try c.encode(status, forKey: .status); try c.encode(comments, forKey: .comments)
+        try c.encode(created_at, forKey: .created_at); try c.encode(started_at, forKey: .started_at)
+        try c.encode(finished_at, forKey: .finished_at); try c.encode(deleted_at, forKey: .deleted_at)
+        try c.encode(updated_at, forKey: .updated_at)
     }
 }

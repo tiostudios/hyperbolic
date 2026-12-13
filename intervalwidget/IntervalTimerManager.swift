@@ -84,6 +84,8 @@ final class IntervalTimerManager {
     private var beepTimer: Timer?
     private var countdownTimer: Timer?
 
+    init() { refreshCompleted() }
+
     // MARK: - Computed
 
     var isRunning: Bool { phase == .running }
@@ -394,14 +396,28 @@ final class IntervalTimerManager {
         Task {
             do {
                 let entries = try await TaskStore.fetchTodayEntries()
+                let queued = try await TaskStore.fetchQueued()
                 await MainActor.run {
                     self.completedToday = entries
+                    self.applyQueued(queued)
                     self.isLoadingCompleted = false
                 }
             } catch {
                 await MainActor.run { self.isLoadingCompleted = false }
             }
         }
+    }
+
+    /// The DB 'queued' rows are the source of truth (so a queue synced from another laptop shows up);
+    /// keep rows still being created (no taskId yet) and skip the one loaded into the Now tab.
+    private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int)]) {
+        let existing = Dictionary(queue.compactMap { t in t.taskId.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
+        let fromDB = rows.filter { $0.id != activeTaskId }.map { r in
+            existing[r.id] ?? QueueTask(name: r.title,
+                                        estimateIntervals: max(1, r.estimatedMinutes / max(intervalDurationMinutes, 1)),
+                                        taskId: r.id)
+        }
+        queue = fromDB + queue.filter { $0.taskId == nil }
     }
 
     // MARK: - Timer internals
