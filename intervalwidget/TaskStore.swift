@@ -57,8 +57,9 @@ nonisolated enum TaskStore {
         try write("UPDATE tasks SET status='running', started_at=?, updated_at=?, dirty=1 WHERE id=?", [iso(Date()), stamp(), taskId])
     }
 
-    static func pauseEntry(taskId: String, actualSeconds: Int) async throws {
-        try write("UPDATE tasks SET actual_seconds=?, status='paused', updated_at=?, dirty=1 WHERE id=?", [actualSeconds, stamp(), taskId])
+    /// `comments` nil keeps the stored note.
+    static func pauseEntry(taskId: String, actualSeconds: Int, comments: String? = nil) async throws {
+        try write("UPDATE tasks SET actual_seconds=?, status='paused', comments=COALESCE(?, comments), updated_at=?, dirty=1 WHERE id=?", [actualSeconds, comments, stamp(), taskId])
     }
 
     static func archiveEntry(taskId: String) async throws {

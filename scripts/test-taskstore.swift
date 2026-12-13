@@ -160,6 +160,13 @@ import SQLite3
         let p = try await TaskStore.fetchTodayEntries()
         assert(p[0].isPaused && p[0].actualSeconds == 90 && p[0].actualMinutes == 1 && p[0].remainingMinutes == 9)
 
+        try await TaskStore.pauseEntry(taskId: q, actualSeconds: 90, comments: "parked note")
+        let c1 = try await TaskStore.fetchTodayEntries()[0].comments
+        assert(c1 == "parked note", "park keeps the review note")
+        try await TaskStore.pauseEntry(taskId: q, actualSeconds: 90)
+        let c2 = try await TaskStore.fetchTodayEntries()[0].comments
+        assert(c2 == "parked note", "pause without a note keeps the old one")
+
         try await TaskStore.updateEntry(taskId: q, actualSeconds: 600, finished: true, comments: "it's \"fine\"; DROP")
         let d = try await TaskStore.fetchTodayEntries()
         assert(d[0].finished && !d[0].isPaused && d[0].actualSeconds == 600 && d[0].comments == "it's \"fine\"; DROP")

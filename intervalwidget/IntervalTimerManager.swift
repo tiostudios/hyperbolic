@@ -347,7 +347,7 @@ final class IntervalTimerManager {
             do {
                 if let pageId {
                     if park {
-                        try await TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs)
+                        try await TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs, comments: comments)
                     } else {
                         try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
                     }
