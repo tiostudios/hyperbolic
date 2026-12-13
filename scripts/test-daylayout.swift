@@ -38,6 +38,8 @@ import Foundation
         assert(DayLayout.resizedMinutes(30, dy: 1.4, pointsPerHour: 60) == 30 && DayLayout.resizedMinutes(30, dy: 3, pointsPerHour: 60) == 35, "snaps to 5")
         assert(DayLayout.resizedMinutes(30, dy: -500, pointsPerHour: 60) == 5, "min 5")
         assert(DayLayout.resizedMinutes(30, dy: -500, pointsPerHour: 60, min: 12) == 12, "running floor")
+        assert(DayLayout.handleTop(blockTop: 100, bottom: 160) == 153 && DayLayout.handleTop(blockTop: 100, bottom: 120) == 120, "handle: centred on edge, below when short")
+        assert(DayLayout.nearBottom(y: 168, bottoms: [160]) && DayLayout.nearBottom(y: 155, bottoms: [160]) && !DayLayout.nearBottom(y: 171, bottoms: [160]), "near-bottom reach")
         assert(DayLayout.resizedMinutes(60, dy: 20, pointsPerHour: 40) == 90, "scale: 20pt at 40pt/h = 30 min")
         let pins = p.filter { $0.id == "p" }
         assert(DayLayout.hitsPin(start: at(13, 15, 15), minutes: 30, except: "a", pins: pins), "overlaps the pin")

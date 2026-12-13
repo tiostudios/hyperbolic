@@ -133,6 +133,15 @@ enum DayLayout {
         max(Int(((Double(minutes) + dy / pointsPerHour * 60) / 5).rounded()) * 5, floor)
     }
 
+    /// Resize handle for a block spanning `top...bottom`: 14pt centred on the bottom edge (7 in, 7 out); a block under 24pt
+    /// keeps its bottom 8pt for moving, so the handle sits fully below it.
+    static let handleHeight = 14.0, handleReach = 10.0
+    static func handleTop(blockTop: Double, bottom: Double) -> Double {
+        bottom - blockTop < 24 ? bottom : bottom - handleHeight / 2
+    }
+    /// A click this close under a block's bottom edge belongs to its resize zone, not to "add a task".
+    static func nearBottom(y: Double, bottoms: [Double]) -> Bool { bottoms.contains { y >= $0 - handleHeight / 2 && y <= $0 + handleReach } }
+
     /// A drop may not land on another pinned task (unpinned ones just move out of the way).
     static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
         let end = start.addingTimeInterval(TimeInterval(minutes * 60))
