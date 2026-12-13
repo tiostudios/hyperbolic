@@ -102,7 +102,7 @@ final class NotchController {
         if m != lastMode {
             lastMode = m
             panel.allowsKey = m == .open
-            if m != .open { releaseKey() }
+            if m != .open { releaseKey() } else { sync.syncIfStale() }
         }
         if timer.phase != .running { hoverOpen = false }
 

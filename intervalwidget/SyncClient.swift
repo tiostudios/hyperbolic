@@ -107,6 +107,7 @@ final class SyncClient {
     var onPulled: (() -> Void)?
 
     private var running = false
+    private var lastStart = Date.distantPast
     private var debounce: Task<Void, Never>?
     private var timer: Timer?
     private static let sinceKey = "syncLastPulledNow"
@@ -124,10 +125,17 @@ final class SyncClient {
         debounce = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { await syncNow() } }
     }
 
+    /// Notch opened: pull now unless a sync started in the last 5 s.
+    func syncIfStale() {
+        guard Date.now.timeIntervalSince(lastStart) > 5 else { return }
+        Task { await syncNow() }
+    }
+
     func syncNow() async {
         guard !running else { return }
         guard let token = SyncSettings.token, !token.isEmpty, let base = URL(string: SyncSettings.serverURL) else { return }
         running = true; defer { running = false }
+        lastStart = .now
         do {
             let since = UserDefaults.standard.string(forKey: Self.sinceKey)
             let next = try await SyncEngine.run(transport: HTTPTransport(base: base, token: token), since: since)
