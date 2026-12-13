@@ -158,33 +158,41 @@ private struct Action: View {
     }
 }
 
-/// Time-left bar: full at the start, empty at the end. It shrinks toward the left, or toward the bottom
-/// when `vertical`. Check-in marks are fixed on the track, so the shrinking bar passes them.
+/// Time-left bar for the current block: full when the block starts (run, +30, resume), empty at the end. It shrinks
+/// toward the left, or toward the bottom when `vertical`. Check-ins are carved into it as darker notches.
 struct TimeBar: View {
     let timer: IntervalTimerManager
     var vertical = false
     var thickness: CGFloat = 8
 
+    private static let notch = Color(nsColor: (NSColor(NotchTheme.accent).blended(withFraction: 0.35, of: .black) ?? .black))
+
     var body: some View {
-        let left = 1 - timer.progress
-        let total = max(timer.estimatedTotalSeconds / 60, 1), every = timer.checkInMinutesRunning
-        let marks = every > 0 && total / every <= 60 ? Array(stride(from: every, to: total, by: every)) : []
+        let left = timer.barLeft, marks = timer.barMarks
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         GeometryReader { g in
             let len = vertical ? g.size.height : g.size.width
-            ZStack(alignment: vertical ? .top : .leading) {
-                Capsule().fill(Color.white.opacity(0.14))
-                Capsule().fill(NotchTheme.accent)
-                    .frame(width: vertical ? thickness : len * left, height: vertical ? len * left : thickness)
-                    .offset(y: vertical ? len * (1 - left) : 0)
-                    .animation(.linear(duration: 1), value: left)
-                ForEach(marks, id: \.self) { m in
-                    let at = len * CGFloat(vertical ? m : total - m) / CGFloat(total) - 0.5 // elapsed m min = remaining total-m
-                    Rectangle().fill(Color.white.opacity(0.55))
-                        .frame(width: vertical ? thickness + 6 : 1, height: vertical ? 1 : thickness + 6)
-                        .offset(x: vertical ? 0 : at, y: vertical ? at : 0)
+            let carve = { (color: Color) in
+                ForEach(marks, id: \.self) { r in
+                    Rectangle().fill(color)
+                        .frame(width: vertical ? thickness : 1.5, height: vertical ? 1.5 : thickness)
+                        .offset(x: vertical ? 0 : len * CGFloat(r) - 0.75, y: vertical ? len * CGFloat(1 - r) - 0.75 : 0)
+                }
+            }
+            ZStack(alignment: vertical ? .topLeading : .leading) {
+                Color.white.opacity(0.14)
+                carve(Color.black.opacity(0.22))
+                ZStack(alignment: vertical ? .topLeading : .leading) {
+                    NotchTheme.accent
+                    carve(Self.notch)
+                }
+                .mask(alignment: vertical ? .bottom : .leading) {
+                    Rectangle().frame(width: vertical ? thickness : len * left, height: vertical ? len * left : thickness)
+                        .animation(.linear(duration: 1), value: left)
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: vertical ? .top : .leading)
+            .clipShape(shape)
         }
         .frame(width: vertical ? thickness : nil, height: vertical ? nil : thickness)
     }

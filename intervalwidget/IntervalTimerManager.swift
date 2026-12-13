@@ -76,6 +76,9 @@ final class IntervalTimerManager {
     /// estimated_minutes (end = start + estimate) and check_in_minutes (beeps at start + k*checkIn).
     private var startedAt: Date? = nil
     private var endsAt: Date { (startedAt ?? Date()).addingTimeInterval(TimeInterval(estimatedTotalSeconds)) }
+    /// The bar measures the current block: it is full at blockStart (run start, or the last +30 / resume) and empties at endsAt.
+    /// In memory only; a relaunch or adopted run falls back to started_at.
+    private var blockStart: Date? = nil
     private var checkInEvery = 600
     private var checkInsDone = 0
     private var noteTimer: Timer?
@@ -118,6 +121,7 @@ final class IntervalTimerManager {
             return
         }
         taskName = row.title
+        if activeTaskId != row.id || blockStart == nil { blockStart = started }
         activeTaskId = row.id
         startedAt = started
         estimatedTotalSeconds = row.estimatedMinutes * 60
@@ -134,10 +138,22 @@ final class IntervalTimerManager {
 
     var isRunning: Bool { phase == .running }
 
-    /// Share of the timebox used, 0...1.
-    var progress: Double {
-        guard estimatedTotalSeconds > 0 else { return 0 }
-        return min(max(1 - Double(totalSecondsRemaining) / Double(estimatedTotalSeconds), 0), 1)
+    private var blockSeconds: Double { max((blockStart.map { endsAt.timeIntervalSince($0) } ?? 0), 1) }
+
+    /// Share of the current block still left, 1...0 (full when the block starts).
+    var barLeft: Double { min(max(Double(totalSecondsRemaining) / blockSeconds, 0), 1) }
+
+    /// Check-ins (counted from started_at) inside the current block, as the share of the block still left at each.
+    var barMarks: [Double] {
+        guard let s = startedAt, let b = blockStart, checkInEvery > 0 else { return [] }
+        let end = endsAt, len = blockSeconds
+        var k = max(Int(b.timeIntervalSince(s)) / checkInEvery, 1), out: [Double] = []
+        while out.count < 60 {
+            let t = s.addingTimeInterval(TimeInterval(k * checkInEvery)); k += 1
+            if t >= end { break }
+            if t > b { out.append(end.timeIntervalSince(t) / len) }
+        }
+        return out
     }
 
     var formattedRemaining: String {
@@ -201,6 +217,7 @@ final class IntervalTimerManager {
         }
         checkInMinutes = Self.defaultCheckIn
         syncRunning()
+        blockStart = Date()  // resume or fresh start: the bar begins full now
     }
 
     // MARK: - Running
@@ -250,6 +267,7 @@ final class IntervalTimerManager {
         if let id = activeTaskId {
             do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
         }
+        blockStart = Date()
         showRunning()
     }
 
@@ -266,6 +284,7 @@ final class IntervalTimerManager {
 
     private func clearRun() {
         startedAt = nil
+        blockStart = nil
         activeTaskId = nil
         taskName = ""
         phase = .idle
