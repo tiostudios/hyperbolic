@@ -48,6 +48,7 @@ private struct DayPlan: View {
     @State private var draftTitle = ""
     @State private var draftMinutes = 60
     @FocusState private var draftFocused: Bool
+    @Environment(\.notchExpanded) private var open
 
     /// Earliest a queued task can start: now, or after the running task and every finished one (drops snap after them).
     private var anchor: Date { timerManager.anchor(now: now) }
@@ -89,6 +90,8 @@ private struct DayPlan: View {
         draft = nil; editing = nil
     }
 
+    private func closeEditor() { draft = nil; editing = nil }
+
     private func edit(_ b: DayBlock) {
         guard let q = queued(b.id) else { return }
         draftTitle = q.name; draftMinutes = q.minutes; draftNote = q.note
@@ -127,6 +130,8 @@ private struct DayPlan: View {
                     .font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(planEnd.map { DayLayout.endsPastMidnight(planEnd: $0, now: now) } == true ? NotchTheme.warn : NotchTheme.dim)
             }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .onTapGesture { closeEditor() }
             GeometryReader { geo in
                 let w = geo.size.width - Self.left
                 ZStack(alignment: .topLeading) {
@@ -134,8 +139,11 @@ private struct DayPlan: View {
                     Color.clear.contentShape(Rectangle())
                         .frame(width: geo.size.width, height: lay.height)
                         .onTapGesture(coordinateSpace: .local) { p in
+                            if draft != nil { closeEditor(); return }  // a click outside the editor only closes it
+                            let bottoms = all.filter { $0.kind == .queued || $0.kind == .running }.map { lay.y(min($0.end, lay.windowEnd)) - 1 }
+                            if DayLayout.nearBottom(y: p.y, bottoms: bottoms) { return }
                             let d = lay.date(p.y)
-                            guard d >= now else { draft = nil; return }
+                            guard d >= now else { return }
                             draftTitle = ""; draftMinutes = 60; editing = nil; draft = max(DayLayout.snap(d), earliest); draftFocused = true
                         }
                     Group {
@@ -170,12 +178,11 @@ private struct DayPlan: View {
                             if let q = queued(b.id) { timerManager.removeFromQueue(id: q.id) }
                         } edit: {
                             edit(b)
-                        } resize: { dy, ended in
-                            resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour)
                         }
                         .opacity(isMoving && moving.map(dropAllowed) == false ? 0.45 : 1)
                         .zIndex(isMoving ? 1 : 0)
                         .offset(x: Self.left + bw * Double(lane.lane), y: y0)
+                        .simultaneousGesture(TapGesture().onEnded { if editing != b.id { closeEditor() } })
                         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("day"))
                             .onChanged { v in
                                 guard b.kind == .queued, queued(b.id)?.taskId != nil else { return }
@@ -188,6 +195,14 @@ private struct DayPlan: View {
                                 moving = nil; dragTop = nil
                             })
                     }
+                    // Resize handles sit above the empty-space tap layer so a near miss under a block still resizes.
+                    ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
+                        let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
+                        let lane = lanes[b.id] ?? (0, 1)
+                        let bw = w / Double(lane.count)
+                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0)) { dy, ended in resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour) }
+                            .offset(x: Self.left + bw * Double(lane.lane), y: DayLayout.handleTop(blockTop: y0, bottom: y1 - 1))
+                    }
                     Text(gutter(now)).font(.system(size: 10, weight: .bold).monospacedDigit())
                         .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
                         .frame(width: 40, height: 16).background(NotchTheme.accent, in: Capsule())
@@ -199,6 +214,7 @@ private struct DayPlan: View {
                 .coordinateSpace(.named("day"))
             }
             .frame(height: lay.height)
+            .onChange(of: open) { _, o in if !o { closeEditor() } }
         }
     }
 
@@ -208,11 +224,11 @@ private struct DayPlan: View {
                 .focused($draftFocused)
                 .onAppear { draftFocused = true }
                 .onSubmit { saveDraft(at: d) }
-                .onKeyPress(.escape) { draft = nil; editing = nil; return .handled }
+                .onKeyPress(.escape) { closeEditor(); return .handled }
             if editing != nil {
                 TextField("Note", text: $draftNote).field()
                     .onSubmit { saveDraft(at: d) }
-                    .onKeyPress(.escape) { draft = nil; editing = nil; return .handled }
+                    .onKeyPress(.escape) { closeEditor(); return .handled }
             }
             if editing != nil { HStack(spacing: 4) { // adding is title-only (60 min); duration chips only when editing
                 ForEach(IntervalTimerManager.durations + (IntervalTimerManager.durations.contains(draftMinutes) ? [] : [draftMinutes]), id: \.self) { m in
@@ -241,8 +257,6 @@ private struct BlockView: View {
     let start: () -> Void
     let remove: () -> Void
     let edit: () -> Void
-    /// Bottom-border drag: vertical translation in the day's space, and whether it ended.
-    let resize: (Double, Bool) -> Void
     @State private var hovering = false
 
     private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
@@ -269,15 +283,6 @@ private struct BlockView: View {
             }
             .frame(width: fits ? width : 26, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(alignment: .bottom) {
-                if block.kind == .queued || block.kind == .running {
-                    Color.clear.frame(height: 6).contentShape(Rectangle())
-                        .pointerStyle(.rowResize)
-                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("day"))
-                            .onChanged { resize($0.translation.height, false) }
-                            .onEnded { resize($0.translation.height, true) })
-                }
-            }
             if !fits { Text(block.title).font(.system(size: 10)).foregroundStyle(ink).lineLimit(1).fixedSize() }
         }
         .contentShape(Rectangle())
@@ -332,5 +337,22 @@ private struct BlockView: View {
                     .font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }.foregroundStyle(ink)
         }
+    }
+}
+
+/// Invisible 14pt grab zone over a block's bottom edge; a 24x3 grip shows on hover.
+private struct ResizeHandle: View {
+    let width: Double
+    let resize: (Double, Bool) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Color.clear.frame(width: width, height: DayLayout.handleHeight).contentShape(Rectangle())
+            .overlay { Capsule().fill(Color.white.opacity(hovering ? 0.5 : 0)).frame(width: 24, height: 3) }
+            .onHover { hovering = $0 }
+            .pointerStyle(.rowResize)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("day"))
+                .onChanged { resize($0.translation.height, false) }
+                .onEnded { resize($0.translation.height, true) })
     }
 }
