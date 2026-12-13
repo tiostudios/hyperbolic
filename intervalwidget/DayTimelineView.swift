@@ -46,7 +46,7 @@ private struct DayPlan: View {
     /// Inline add: the clicked time, title and length.
     @State private var draft: Date?
     @State private var draftTitle = ""
-    @State private var draftMinutes = 30
+    @State private var draftMinutes = 60
     @FocusState private var draftFocused: Bool
 
     /// Earliest a queued task can start: now, or the running task's end.
@@ -135,7 +135,7 @@ private struct DayPlan: View {
                         .onTapGesture(coordinateSpace: .local) { p in
                             let d = lay.date(p.y)
                             guard d >= now else { draft = nil; return }
-                            draftTitle = ""; editing = nil; draft = max(DayLayout.snap(d), earliest); draftFocused = true
+                            draftTitle = ""; draftMinutes = 60; editing = nil; draft = max(DayLayout.snap(d), earliest); draftFocused = true
                         }
                     Group {
                         ForEach(lay.labels, id: \.time) { l in
@@ -211,7 +211,7 @@ private struct DayPlan: View {
                     .onSubmit { saveDraft(at: d) }
                     .onKeyPress(.escape) { draft = nil; editing = nil; return .handled }
             }
-            HStack(spacing: 4) {
+            if editing != nil { HStack(spacing: 4) { // adding is title-only (60 min); duration chips only when editing
                 ForEach(IntervalTimerManager.durations + (IntervalTimerManager.durations.contains(draftMinutes) ? [] : [draftMinutes]), id: \.self) { m in
                     Button { draftMinutes = m; draftFocused = true } label: {
                         Text("\(m)m").font(.system(size: 11, weight: .semibold)).frame(width: 40, height: 22)
@@ -219,7 +219,7 @@ private struct DayPlan: View {
                             .background(m == draftMinutes ? NotchTheme.accent : Color(white: 0.12), in: Capsule())
                     }.buttonStyle(.plain)
                 }
-            }
+            } }
         }
         .padding(4)
         .background(Color(white: 0.04), in: RoundedRectangle(cornerRadius: 12))
