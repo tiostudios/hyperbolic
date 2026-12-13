@@ -10,7 +10,7 @@ struct NotchRootView: View {
         let open = controller.isExpanded
         let size = open ? NotchLayout.expanded : NotchLayout.pill(for: timer.phase)
         let shape = SideNotchShape(edge: controller.edge)
-        let align: Alignment = controller.edge == .right ? .trailing : .leading
+        let align: Alignment = controller.edge == .right ? .topTrailing : .topLeading // pill pinned near the top, unfolds downward
 
         Color.clear
             .frame(width: size.width, height: size.height)

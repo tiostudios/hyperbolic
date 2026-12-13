@@ -67,20 +67,20 @@ final class NotchController {
 
     private var pillSize: CGSize { NotchLayout.pill(for: timer.phase) }
 
-    /// The visible body in screen coordinates: flush with the chosen edge, centred on the panel.
+    /// The visible body in screen coordinates: flush with the chosen edge, pinned to the panel's top.
     private func rect(expanded: Bool) -> NSRect {
         guard let f = panel?.frame else { return .zero }
         let s = expanded ? NotchLayout.expanded : pillSize
         let x = edge == .right ? f.maxX - s.width : f.minX
-        return NSRect(x: x, y: f.midY - s.height / 2, width: s.width, height: s.height)
+        return NSRect(x: x, y: f.maxY - s.height, width: s.width, height: s.height)
     }
 
     private func reposition() {
         guard let panel, let screen = NSScreen.screens.first else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
-        // Centre sits ~75% up the screen (user asked for it higher), never under the menu bar.
-        let y = min(screen.frame.minY + screen.frame.height * 0.75 - s.height / 2, screen.visibleFrame.maxY - s.height)
+        // Top of the notch sits just under the menu bar (user wants it nearly top right).
+        let y = screen.visibleFrame.maxY - 12 - s.height
         panel.setFrame(NSRect(x: x, y: y, width: s.width, height: s.height), display: true)
     }
 
