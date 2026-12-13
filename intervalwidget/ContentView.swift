@@ -31,17 +31,19 @@ struct ContentView: View {
         }
     }
 
+    /// Now has something to show: a run, a review, or a queued task to start.
+    private var nowEnabled: Bool { timerManager.phase != .idle || !timerManager.queue.isEmpty }
     private var landing: Tab { timerManager.phase == .running ? .now : .queue }
 
     var body: some View {
         // Review stays on Now until saved.
-        let tab = timerManager.phase == .review ? Tab.now : selectedTab
+        let tab = timerManager.phase == .review ? Tab.now : selectedTab == .now && !nowEnabled ? .queue : selectedTab
         VStack(spacing: 0) {
             Group {
                 switch tab {
                 case .now:
                     switch timerManager.phase {
-                    case .idle:    StartView(timerManager: timerManager)
+                    case .idle:    NextUpView(timerManager: timerManager)
                     case .running: RunningView(timerManager: timerManager)
                     case .review:  ReviewView(timerManager: timerManager)
                     }
@@ -54,7 +56,7 @@ struct ContentView: View {
             .notchReveal(1)
 
             Divider().overlay(Color.white.opacity(0.08))
-            TabBar(selected: $selectedTab, locked: timerManager.phase == .review)
+            TabBar(selected: $selectedTab, locked: timerManager.phase == .review, nowEnabled: nowEnabled)
                 .notchReveal(0)
         }
         .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
@@ -63,6 +65,7 @@ struct ContentView: View {
         // Opening lands on Now while a task runs, otherwise on the day plan.
         .onChange(of: timerManager.phase) { _, _ in selectedTab = landing }
         .onChange(of: open) { _, _ in selectedTab = landing }
+        .onChange(of: nowEnabled) { _, on in if !on && selectedTab == .now { selectedTab = .queue } }
     }
 }
 
@@ -71,12 +74,13 @@ struct ContentView: View {
 struct TabBar: View {
     @Binding var selected: ContentView.Tab
     let locked: Bool
+    var nowEnabled = true
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(ContentView.Tab.allCases, id: \.self) { tab in
                 Button {
-                    if !locked { selected = tab }
+                    if !locked && (tab != .now || nowEnabled) { selected = tab }
                 } label: {
                     Image(systemName: tab.icon).font(.system(size: 15, weight: .medium))
                     .frame(maxWidth: .infinity)
@@ -87,7 +91,7 @@ struct TabBar: View {
                 }
                 .buttonStyle(.plain)
                 .help(tab.rawValue)
-                .opacity(locked && selected != tab ? 0.35 : 1)
+                .opacity(locked && selected != tab || tab == .now && !nowEnabled ? 0.35 : 1)
             }
         }
         .background(NotchTheme.card)
@@ -114,7 +118,6 @@ private func caption(_ s: String) -> some View {
 private struct Pill: View {
     let title: String
     var selected = false
-    var dashed = false
     let action: () -> Void
 
     var body: some View {
@@ -124,7 +127,7 @@ private struct Pill: View {
                 .frame(maxWidth: .infinity).frame(height: 32)
                 .foregroundStyle(selected ? Color(red: 0.02, green: 0.08, blue: 0.05) : Color(white: 0.93))
                 .background(selected ? NotchTheme.accent : Color(white: 0.10), in: Capsule())
-                .overlay(Capsule().stroke(style: StrokeStyle(lineWidth: 1, dash: dashed ? [3, 3] : [])).foregroundStyle(selected ? .clear : Color(white: 0.25)))
+                .overlay(Capsule().stroke(style: StrokeStyle(lineWidth: 1, dash: [])).foregroundStyle(selected ? .clear : Color(white: 0.25)))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -223,56 +226,28 @@ private struct AddedNote: View {
     }
 }
 
-// MARK: - Now: Start
+// MARK: - Now: Up next
 
-struct StartView: View {
+/// Nothing is running: the next queued task and the one way to start it from here.
+struct NextUpView: View {
     @Bindable var timerManager: IntervalTimerManager
-    @State private var custom = false
-    @State private var customText = ""
 
     var body: some View {
         let t = timerManager
         VStack(alignment: .leading, spacing: 12) {
-            caption("New timebox")
-            TextField("What's next?", text: $timerManager.taskName)
-                .field()
-                .onSubmit { t.start() }
-
-            HStack(spacing: 6) {
-                ForEach(IntervalTimerManager.durations, id: \.self) { m in
-                    Pill(title: "\(m)m", selected: !custom && t.durationMinutes == m) { custom = false; t.durationMinutes = m }
-                }
-                Pill(title: "Custom", selected: custom, dashed: true) { custom = true; customText = "\(t.durationMinutes)" }
-                    .frame(maxWidth: 70)
+            caption("Up next")
+            if let next = t.queue.first {
+                Text(next.name).font(.system(size: 19, weight: .semibold)).lineLimit(3)
+                Text([next.plannedStart.map { $0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }, "\(next.minutes)m"]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 13).monospacedDigit()).foregroundStyle(NotchTheme.dim)
+                Spacer(minLength: 0)
+                Action(title: "Start", icon: "play.fill", primary: true) { t.startQueued(next) }
+            } else {
+                Spacer(minLength: 0)
             }
-            if custom {
-                HStack {
-                    TextField("minutes", text: $customText).field().frame(width: 90)
-                        .onChange(of: customText) { _, v in if let n = Int(v), n > 0 { t.durationMinutes = min(n, 600) } }
-                    Text("min").foregroundStyle(NotchTheme.dim).font(.system(size: 13))
-                }
-            }
-
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Check-in every").font(.system(size: 13))
-                    Text("Back to 10m for each new task").font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
-                }
-                Spacer()
-                Picker("", selection: $timerManager.checkInMinutes) {
-                    ForEach(IntervalTimerManager.checkInOptions, id: \.self) { Text("\($0)m").tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 130)
-            }
-
-            HStack(spacing: 8) {
-                Action(title: "Start \(fmt(t.durationMinutes))", subtitle: "Enter", primary: true) { t.start() }
-                    .frame(maxWidth: .infinity)
-            }
-            Spacer(minLength: 0)
         }
         .padding(16)
-        .onAppear { custom = !IntervalTimerManager.durations.contains(t.durationMinutes); customText = "\(t.durationMinutes)" }
     }
 }
 
@@ -317,8 +292,7 @@ struct ReviewView: View {
             }
 
             HStack(spacing: 6) {
-                Pill(title: "Done (D)", selected: t.reviewDidFinish) { t.reviewDidFinish = true }
-                Pill(title: "Not yet (N)", selected: !t.reviewDidFinish) { t.reviewDidFinish = false }
+                Pill(title: "Done", selected: t.reviewDidFinish) { t.reviewDidFinish.toggle() }
                 Pill(title: "+30 min") { t.extend() }
             }
 
@@ -335,7 +309,6 @@ struct ReviewView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            Text("Stays open until you save. Enter saves.").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
             Spacer(minLength: 0)
         }
         .padding(16)
@@ -345,7 +318,6 @@ struct ReviewView: View {
             guard !noteFocused else { return .ignored } // letters belong to the note field
             switch press.characters.lowercased() {
             case "d": t.reviewDidFinish = true
-            case "n": t.reviewDidFinish = false
             case "\r": save(false)
             default: return .ignored
             }

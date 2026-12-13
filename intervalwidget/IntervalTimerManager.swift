@@ -43,8 +43,7 @@ final class IntervalTimerManager {
     }
 
     static let durations = [30, 60, 90, 120]
-    static let checkInOptions = [5, 10, 15]
-    static let extendMinutes = 30
+        static let extendMinutes = 30
     static let defaultCheckIn = 10
 
     // MARK: - State
@@ -53,14 +52,6 @@ final class IntervalTimerManager {
 
     // Start screen
     var taskName: String = ""
-    /// Timebox length; the last used value stays selected.
-    var durationMinutes: Int = {
-        let v = UserDefaults.standard.integer(forKey: "lastDuration")
-        return v > 0 ? v : 60
-    }()
-    /// Per task; goes back to 10 whenever a task starts.
-    var checkInMinutes: Int = IntervalTimerManager.defaultCheckIn
-
     // Queue
     var queue: [QueueTask] = []
     /// Tiny confirmation after a quick add; clears itself.
@@ -96,12 +87,14 @@ final class IntervalTimerManager {
     var saveError: String? = nil
 
     private var ticker: Timer?
+    private var floatTimer: Timer?
 
     /// False until the launch restore has looked at the store; Start waits for it.
     private var restored = false
 
     init() {
         Task { syncRunning(); restored = true; refreshCompleted() }
+        floatTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.pushPins() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             // Row stays 'running' so the next launch resumes it.
             MainActor.assumeIsolated {
@@ -195,11 +188,6 @@ final class IntervalTimerManager {
 
     // MARK: - Start
 
-    func start() {
-        UserDefaults.standard.set(durationMinutes, forKey: "lastDuration")
-        begin(name: taskName, minutes: durationMinutes, taskId: nil)
-    }
-
     func startQueued(_ task: QueueTask) {
         guard phase == .idle else { return }
         queue.removeAll { $0.id == task.id }
@@ -214,12 +202,11 @@ final class IntervalTimerManager {
         reviewComment = ""; reviewDidFinish = true; saveError = nil
         do {
             _ = try TaskStore.startRun(id: taskId, title: title, estimatedMinutes: minutes,
-                                       startedAt: Date(), checkInMinutes: checkInMinutes)
+                                       startedAt: Date(), checkInMinutes: Self.defaultCheckIn)
         } catch {
             print("Task store start failed: \(error)")
             return
         }
-        checkInMinutes = Self.defaultCheckIn
         syncRunning()
         blockStart = Date()
     }
@@ -400,15 +387,10 @@ final class IntervalTimerManager {
     /// "If a task gets extended, everything else is pushed down": after an extension, pinned queued tasks that now
     /// overlap the block before them move to its end. Each move is a normal pin write (syncs).
     private func pushPins() {
+        guard phase != .review else { return }
         let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
-        let byId = Dictionary(queue.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
-        var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] = []
-        if let r = runWindow { blocks.append(("", r.start, Int((r.end.timeIntervalSince(r.start) / 60).rounded()), false)) }
-        for b in DayLayout.planned(q, from: max(runWindow?.end ?? Date(), Date())) {
-            let t = byId[b.id]
-            blocks.append((b.id, t?.plannedStart ?? b.start, t?.minutes ?? 0, t?.plannedStart != nil))
-        }
-        for (id, start) in DayLayout.pushedPins(blocks) { if let u = UUID(uuidString: id) { plan(u, at: start) } }
+        let from = max(runWindow?.end ?? DayLayout.snap(Date(), up: true), Date())
+        for (id, start) in DayLayout.pushedQueue(q, run: runWindow, from: from) { if let u = UUID(uuidString: id) { plan(u, at: start) } }
     }
 
     private func flash(_ text: String) {
@@ -439,6 +421,7 @@ final class IntervalTimerManager {
                 await MainActor.run {
                     self.completedToday = entries
                     self.applyQueued(queued)
+                    self.pushPins()  // float: a plan that slipped into the past moves forward
                 }
             } catch {}
         }

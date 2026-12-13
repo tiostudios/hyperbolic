@@ -253,11 +253,10 @@ import SQLite3
 
         let m = IntervalTimerManager()
         try await settle()
-        m.taskName = "write"; m.durationMinutes = 30; m.checkInMinutes = 5
-        m.start()
+        m.startQueued(QueueTask(name: "write", minutes: 30))
         let id = m.activeTaskId!
         assert(m.phase == .running && field(id, "status") == "running" && field(id, "estimated_minutes") == "30")
-        assert(field(id, "check_in_minutes") == "5" && m.checkInMinutesRunning == 5, "check-in rhythm stored")
+        assert(field(id, "check_in_minutes") == "10" && m.checkInMinutesRunning == 10, "check-in rhythm stored")
 
         sqlite3_exec(h, "UPDATE tasks SET dirty=0", nil, nil, nil)
         m.extend()
@@ -267,7 +266,7 @@ import SQLite3
         let relaunched = IntervalTimerManager()
         try await settle()
         assert(relaunched.phase == .running && relaunched.activeTaskId == id && relaunched.estimatedTotalSeconds == 3600, "relaunch keeps +30")
-        assert(near(relaunched.totalSecondsRemaining, 3600) && relaunched.checkInMinutesRunning == 5)
+        assert(near(relaunched.totalSecondsRemaining, 3600) && relaunched.checkInMinutesRunning == 10)
 
         // laptop B started a run after ours: two running rows, newest start wins everywhere, ours is paused with its time
         let b = SyncRow(id: "B", title: "from B", estimated_minutes: 30, status: "running", created_at: ago(600),
@@ -297,8 +296,7 @@ import SQLite3
         assert(m.phase == .idle && field("C", "status") == "done")
 
         // Stop ends the task for the day: paused with its time, counted as not done, never re-adopted
-        m.taskName = "stop me"; m.durationMinutes = 30
-        m.start()
+        m.startQueued(QueueTask(name: "stop me", minutes: 30))
         let sid = m.activeTaskId!
         sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(300))' WHERE id='\(sid)'", nil, nil, nil)
         m.syncRunning()

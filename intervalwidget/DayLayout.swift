@@ -86,6 +86,37 @@ enum DayLayout {
         return moved
     }
 
+    /// Side-by-side lanes for blocks that overlap in time (past and running ones; queued blocks never overlap): each
+    /// cluster of transitively overlapping blocks splits its width evenly. Returns lane index and lane count per id.
+    static func lanes(_ blocks: [DayBlock]) -> [String: (lane: Int, count: Int)] {
+        var out: [String: (lane: Int, count: Int)] = [:]
+        var cluster: [(id: String, lane: Int)] = [], laneEnds: [Date] = [], clusterEnd = Date.distantPast
+        func flush() { for c in cluster { out[c.id] = (c.lane, laneEnds.count) }; cluster = []; laneEnds = [] }
+        for b in blocks.sorted(by: { $0.start < $1.start }) {
+            if b.start >= clusterEnd { flush() }
+            let lane = laneEnds.firstIndex { $0 <= b.start } ?? laneEnds.count
+            if lane == laneEnds.count { laneEnds.append(b.end) } else { laneEnds[lane] = b.end }
+            cluster.append((b.id, lane)); clusterEnd = max(clusterEnd, b.end)
+        }
+        flush()
+        return out
+    }
+
+    /// Pins to move for the whole queue: behind the running block, or, with nothing running (`run` nil), floating from `from`
+    /// (now rounded up to 5 min) so a pin in the past slides to `from` and the pins after it cascade in order.
+    static func pushedQueue(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], run: (start: Date, end: Date)?, from: Date) -> [String: Date] {
+        let pins = Dictionary(queue.map { ($0.id, $0.at) }, uniquingKeysWith: { a, _ in a })
+        let mins = Dictionary(queue.map { ($0.id, $0.minutes) }, uniquingKeysWith: { a, _ in a })
+        // With nothing running, a zero-minute block ending at `from` stands in for it.
+        var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] =
+            [("", run?.start ?? from, run.map { Int($0.end.timeIntervalSince($0.start) / 60 + 0.5) } ?? 0, false)]
+        for b in planned(queue, from: run?.end ?? from) {
+            let at = pins[b.id] ?? nil
+            blocks.append((b.id, at ?? b.start, mins[b.id] ?? 0, at != nil))
+        }
+        return pushedPins(blocks)
+    }
+
     /// Five-minute grid (local time zones are whole multiples of 5 min, so this matches the wall clock).
     static func snap(_ d: Date, up: Bool = false) -> Date {
         let n = d.timeIntervalSinceReferenceDate / 300

@@ -16,7 +16,7 @@ struct DayTimelineView: View {
     }
 }
 
-private func clock(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }
+private func clock(_ d: Date) -> String { String(format: "%02d:%02d", Calendar.current.component(.hour, from: d), Calendar.current.component(.minute, from: d)) }
 private func gutter(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
@@ -50,7 +50,7 @@ private struct DayPlan: View {
     @FocusState private var draftFocused: Bool
 
     /// Earliest a queued task can start: now, or the running task's end.
-    private var anchor: Date { max(timerManager.runWindow?.end ?? now, now) }
+    private var anchor: Date { max(timerManager.runWindow?.end ?? DayLayout.snap(now, up: true), now) }
 
     private func blocks(moving: (id: String, start: Date)?) -> [DayBlock] {
         let t = timerManager
@@ -113,6 +113,7 @@ private struct DayPlan: View {
         let planEnd = all.filter { $0.kind == .running || $0.kind == .queued }.map(\.end).max()
         let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)  // minus the header
         let earliest = DayLayout.snap(anchor, up: true)
+        let lanes = DayLayout.lanes(all.filter { $0.kind != .queued })
         let nextUp = all.filter { $0.kind == .queued }.map(\.id).first
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -123,7 +124,7 @@ private struct DayPlan: View {
                 }
                 Text(planEnd.map { "Plan ends \(clock($0)) · \(all.filter { $0.kind == .queued }.count) queued · \(span($0.timeIntervalSince(now)))" }
                      ?? "Nothing planned · click the timeline to add a task")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(planEnd.map { DayLayout.endsPastMidnight(planEnd: $0, now: now) } == true ? NotchTheme.warn : NotchTheme.dim)
             }
             GeometryReader { geo in
@@ -160,7 +161,9 @@ private struct DayPlan: View {
                     ForEach(all.filter { $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
                         let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
                         let isMoving = moving?.id == b.id
-                        BlockView(block: b, now: now, height: max(y1 - y0 - 1, 3), width: w,
+                        let lane = lanes[b.id] ?? (0, 1)
+                        let bw = w / Double(lane.count)
+                        BlockView(block: b, now: now, height: max(y1 - y0 - 1, 3), width: bw - (lane.count > 1 ? 2 : 0),
                                   canStart: timerManager.phase == .idle, isNext: b.id == nextUp, resizing: resizing?.id == b.id) {
                             if let q = queued(b.id) { timerManager.startQueued(q) }
                         } remove: {
@@ -172,7 +175,7 @@ private struct DayPlan: View {
                         }
                         .opacity(isMoving && moving.map(dropAllowed) == false ? 0.45 : 1)
                         .zIndex(isMoving ? 1 : 0)
-                        .offset(x: Self.left, y: y0)
+                        .offset(x: Self.left + bw * Double(lane.lane), y: y0)
                         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("day"))
                             .onChanged { v in
                                 guard b.kind == .queued, queued(b.id)?.taskId != nil else { return }
