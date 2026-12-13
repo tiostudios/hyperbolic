@@ -106,7 +106,7 @@ private struct DayPlan: View {
         let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)
         let earliest = DayLayout.snap(anchor, up: true)
         let lanes = DayLayout.lanes(all.filter { $0.kind != .queued })
-        let nextUp = all.filter { $0.kind == .queued }.map(\.id).first
+        let nextUp = all.first { $0.kind == .queued }?.id
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {

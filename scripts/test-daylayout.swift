@@ -26,6 +26,12 @@ import Foundation
         let c = DayLayout.planned([("x", "x", 30, at(13, 10)), ("y", "y", 30, at(13, 15, 10)), ("z", "z", 15, nil)], from: at(13, 15))
         assert(c.map(\.start) == [at(13, 15), at(13, 15, 30), at(13, 16)], "\(c.map(\.start))")
 
+        func nid(_ qs: [(id: String, title: String, minutes: Int, at: Date?)]) -> String? { DayLayout.nextId(qs, from: at(13, 15)) }
+        assert(nid([("old", "o", 30, at(13, 17)), ("new", "n", 30, at(13, 16))]) == "new", "later-created task dragged before the earlier one is next")
+        assert(nid([("old", "o", 30, at(13, 17)), ("new", "n", 30, at(13, 16))]) != "old", "creation order no longer decides")
+        assert(nid([("pin", "p", 30, at(13, 15)), ("u", "u", 30, nil)]) == "pin" && nid([("pin", "p", 30, at(13, 16)), ("u", "u", 30, nil)]) == "u", "unpinned task flowing into an earlier gap becomes next")
+        assert(nid([]) == nil, "empty queue has no next")
+
         assert(DayLayout.snap(at(13, 15, 2)) == at(13, 15) && DayLayout.snap(at(13, 15, 3)) == at(13, 15, 5), "snap rounds")
         assert(DayLayout.snap(at(13, 15, 1), up: true) == at(13, 15, 5) && DayLayout.snap(at(13, 15), up: true) == at(13, 15), "snap up")
         assert(DayLayout.resizedMinutes(30, dy: 30, pointsPerHour: 60) == 60, "30pt at 60pt/h = 30 min")

@@ -141,6 +141,12 @@ final class IntervalTimerManager {
 
     var checkInMinutesRunning: Int { checkInEvery / 60 }
 
+    var nextQueued: QueueTask? {
+        let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
+        guard let id = DayLayout.nextId(q, from: anchor(now: Date())) else { return nil }
+        return queue.first { $0.id.uuidString == id }
+    }
+
     func anchor(now: Date) -> Date {
         DayLayout.anchor(now: now, runEnd: runWindow?.end, finishedEnds: completedToday.compactMap { e in
             guard e.id != activeTaskId, e.actualSeconds > 0, let s = e.startedAt else { return nil }
@@ -283,7 +289,7 @@ final class IntervalTimerManager {
                 }
                 await MainActor.run {
                     self.isSaving = false
-                    let next = startNext ? self.queue.first : nil
+                    let next = startNext ? self.nextQueued : nil
                     self.finishReview()
                     if let next { self.startQueued(next) } else { self.syncRunning() }
                     self.refreshCompleted()

@@ -219,7 +219,7 @@ struct NextUpView: View {
         let t = timerManager
         VStack(alignment: .leading, spacing: 12) {
             caption("Up next")
-            if let next = t.queue.first {
+            if let next = t.nextQueued {
                 Text(next.name).font(.system(size: 19, weight: .semibold)).lineLimit(3)
                 Text([next.plannedStart.map(clock), "\(next.minutes)m"]
                     .compactMap { $0 }.joined(separator: " · "))
@@ -287,7 +287,7 @@ struct ReviewView: View {
 
             HStack(spacing: 8) {
                 Action(title: "Save & close", disabled: t.isSaving) { save(false) }
-                if let next = t.queue.first {
+                if let next = t.nextQueued {
                     Action(title: "Save & start next", subtitle: "\(next.name) · \(next.minutes)m", primary: true, disabled: t.isSaving) { save(true) }
                         .frame(maxWidth: .infinity)
                 }

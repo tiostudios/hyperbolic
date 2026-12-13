@@ -66,6 +66,10 @@ enum DayLayout {
         return (pins + flow).sorted { $0.start < $1.start }
     }
 
+    static func nextId(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> String? {
+        planned(queue, from: from).first?.id
+    }
+
     static func pushedPins(_ blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)]) -> [String: Date] {
         var moved: [String: Date] = [:], prevEnd = Date.distantPast
         for b in blocks {
