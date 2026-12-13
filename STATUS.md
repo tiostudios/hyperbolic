@@ -6,7 +6,7 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - 06e1327 baseline (menu-bar timer, Notion sync, Notion key removed from source).
 
 ## Live (2026-12-13)
-- Cloud: Worker "hyperbolic" (version d5273ac3-d8f3-4ec2-8b8e-786d6c210cb8, last good) on custom domain https://timebox.tiostudios.com, D1 "hyperbolic" id 3061b863-f182-4c19-a4a9-16e3196235b4 (WEUR). Secret HYPERBOLIC_TOKEN; local copy ~/.config/hyperbolic/sync-token. Serves /api/tasks (sync) and /mcp (Grok, any MCP client).
+- Cloud: Worker "hyperbolic" (version 6a742286-28c4-4126-bdb4-b4685fc9b9d3, last good; D1 migrations 0001-0003) on custom domain https://timebox.tiostudios.com, D1 "hyperbolic" id 3061b863-f182-4c19-a4a9-16e3196235b4 (WEUR). Secret HYPERBOLIC_TOKEN; local copy ~/.config/hyperbolic/sync-token. Serves /api/tasks (sync) and /mcp (Grok, any MCP client).
 - Retired 2026-12-13: Cloudflare tunnel "timebox" (deleted), local HTTP MCP LaunchAgent (uninstalled). Old MCP token no longer valid.
 - Mac: /Applications/Hyperbolic.app (build of 5752be8+, pre-sync). Claude Code uses the local stdio MCP (mcp/) over the local SQLite.
 - Incident 2026-12-13: lead's app reinstalls killed a running task; app didn't restore it, user restarted → duplicate 'running' rows. Fix in feat/redesign (restore/orphan on launch). Rule: never restart the app while a task runs.
