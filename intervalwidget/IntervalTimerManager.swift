@@ -143,15 +143,16 @@ final class IntervalTimerManager {
     /// Share of the current block still left, 1...0 (full when the block starts).
     var barLeft: Double { min(max(Double(totalSecondsRemaining) / blockSeconds, 0), 1) }
 
-    /// Check-ins (counted from started_at) inside the current block, as the share of the block still left at each.
+    /// Check-in marks every checkInEvery counted back from the END (end−10m, end−20m, …) inside the current block,
+    /// as the share of the block still left at each. So with 10-min check-ins the last 10 minutes are always one segment.
     var barMarks: [Double] {
-        guard let s = startedAt, let b = blockStart, checkInEvery > 0 else { return [] }
+        guard let b = blockStart, checkInEvery > 0 else { return [] }
         let end = endsAt, len = blockSeconds
-        var k = max(Int(b.timeIntervalSince(s)) / checkInEvery, 1), out: [Double] = []
+        var out: [Double] = [], k = 1
         while out.count < 60 {
-            let t = s.addingTimeInterval(TimeInterval(k * checkInEvery)); k += 1
-            if t >= end { break }
-            if t > b { out.append(end.timeIntervalSince(t) / len) }
+            let t = end.addingTimeInterval(-TimeInterval(k * checkInEvery)); k += 1
+            if t <= b { break }
+            out.append(end.timeIntervalSince(t) / len)
         }
         return out
     }
@@ -235,8 +236,8 @@ final class IntervalTimerManager {
     }
 
     private func showRunning() {
-        checkInsDone = elapsed() / checkInEvery
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSinceNow)))
+        checkInsDone = totalSecondsRemaining / max(checkInEvery, 1)
         phase = .running
         startTicking()
     }
@@ -245,9 +246,10 @@ final class IntervalTimerManager {
         let now = Date()
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
         if totalSecondsRemaining == 0 { timeIsUp(); return }
-        let due = elapsed() / checkInEvery
-        if due > checkInsDone { // just the sound; the marks on the bar are the only visual
-            checkInsDone = due
+        let marksLeft = totalSecondsRemaining / max(checkInEvery, 1) // marks sit at end−k·checkIn
+        if marksLeft > checkInsDone { checkInsDone = marksLeft } // +30 added marks ahead
+        if marksLeft < checkInsDone { // passed a mark: just the sound, the marks are the only visual
+            checkInsDone = marksLeft
             beep("Ping")
         }
     }
