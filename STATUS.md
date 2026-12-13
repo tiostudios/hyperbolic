@@ -1,6 +1,6 @@
 # Hyperbolic status
 
-Owner and deployer: the user (local Mac app, GitHub private repo anh-truc-lam-tiostudios/hyperbolic, no App Store). Checkout: ~/TIO Studios/Hyperbolic/intervalwidget. Engineering lead merges to local `main`.
+Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hyperbolic, no App Store). Checkout: ~/TIO Studios/Hyperbolic/intervalwidget. Engineering lead merges to local `main`.
 
 ## Last good build
 - 06e1327 baseline (menu-bar timer, Notion sync, Notion key removed from source).
