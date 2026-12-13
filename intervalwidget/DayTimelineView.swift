@@ -16,7 +16,7 @@ struct DayTimelineView: View {
     }
 }
 
-private func clock(_ d: Date) -> String { String(format: "%02d:%02d", Calendar.current.component(.hour, from: d), Calendar.current.component(.minute, from: d)) }
+func clock(_ d: Date) -> String { String(format: "%02d:%02d", Calendar.current.component(.hour, from: d), Calendar.current.component(.minute, from: d)) }
 private func gutter(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)

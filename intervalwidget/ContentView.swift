@@ -238,7 +238,7 @@ struct NextUpView: View {
             caption("Up next")
             if let next = t.queue.first {
                 Text(next.name).font(.system(size: 19, weight: .semibold)).lineLimit(3)
-                Text([next.plannedStart.map { $0.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }, "\(next.minutes)m"]
+                Text([next.plannedStart.map(clock), "\(next.minutes)m"]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 13).monospacedDigit()).foregroundStyle(NotchTheme.dim)
                 Spacer(minLength: 0)
