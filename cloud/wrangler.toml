@@ -4,10 +4,10 @@ compatibility_date = "2025-09-01"
 account_id = "4a4947cf46acd0c36917c039ae2ca10d"
 
 # Custom domain (not enabled): uncomment after the first deploy, DNS for tiostudios.com must be on this account.
-# routes = [{ pattern = "timebox.tiostudios.com", custom_domain = true }]
+routes = [{ pattern = "timebox.tiostudios.com", custom_domain = true }]
 
 [[d1_databases]]
 binding = "DB"
 database_name = "hyperbolic"
-database_id = "REPLACE_WITH_ID_FROM_d1_create"
+database_id = "3061b863-f182-4c19-a4a9-16e3196235b4"
 migrations_dir = "migrations"
