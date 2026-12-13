@@ -327,6 +327,9 @@ private struct BlockView: View {
                 if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
                 Text(block.title).font(.system(size: 11)).lineLimit(1)
                 Spacer(minLength: 4)
+                // past blocks span the real work time, so their length is the time worked
+                Text("\(Int((block.end.timeIntervalSince(block.start) / 60).rounded()))m")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }.foregroundStyle(ink)
         }
     }
