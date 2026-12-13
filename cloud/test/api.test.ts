@@ -31,10 +31,13 @@ describe("sync", () => {
     expect(tasks).toHaveLength(1);
     expect(tasks[0].title).toBe("new");
   });
-  it("GET since filters on updated_at and returns soft-deleted", async () => {
-    await put([row({ id: "a", updated_at: "2026-12-01T00:00:00.000Z" }), row({ id: "b", updated_at: "2026-12-03T00:00:00.000Z", deleted_at: "2026-12-03T00:00:00.000Z" })]);
+  it("GET since filters on server sync time and returns soft-deleted", async () => {
+    await put([row({ id: "a" })]);
+    const { now } = await get();
+    await new Promise((r) => setTimeout(r, 5));
+    await put([row({ id: "b", updated_at: "2026-12-03T00:00:00.000Z", deleted_at: "2026-12-03T00:00:00.000Z" })]);
     expect((await get()).tasks).toHaveLength(2);
-    const r = await get("?since=2026-12-02T00:00:00.000Z");
+    const r = await get(`?since=${now}`);
     expect(r.tasks.map((t: any) => t.id)).toEqual(["b"]);
     expect(r.tasks[0].deleted_at).not.toBeNull();
     expect(typeof r.now).toBe("string");
@@ -47,6 +50,16 @@ describe("sync", () => {
     expect(pulled.tasks).toHaveLength(1);
     expect(pulled.tasks[0].updated_at).toBe("2026-12-01T09:00:00.123Z");
     expect((await put([row({ id: "e", updated_at: "" })])).status).toBe(400);
+  });
+  it("a late-uploaded row with an old updated_at is still pulled after the client's last now", async () => {
+    const first = await get("?since=");
+    await new Promise((r) => setTimeout(r, 5));
+    // laptop B stamped this before laptop A pulled, but uploads it after
+    await put([row({ id: "late", updated_at: "2020-01-01T00:00:00.000Z" })]);
+    const next = await get(`?since=${first.now}`);
+    expect(next.tasks.map((t: any) => t.id)).toEqual(["late"]);
+    expect(next.tasks[0]).not.toHaveProperty("synced_at");
+    expect((await get(`?since=${next.now}`)).tasks).toEqual([]);
   });
   it("400 on bad input", async () => {
     expect((await put([row({ status: "bogus" })])).status).toBe(400);

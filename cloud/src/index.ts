@@ -44,11 +44,14 @@ function parseTask(r: any): Task | string {
   };
 }
 
-const UPSERT = `INSERT INTO tasks (id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?)
+// synced_at is a server cursor and is never sent to clients.
+const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at";
+
+const UPSERT = `INSERT INTO tasks (id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,synced_at)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes, actual_seconds=excluded.actual_seconds,
     status=excluded.status, comments=excluded.comments, created_at=excluded.created_at, started_at=excluded.started_at,
-    finished_at=excluded.finished_at, deleted_at=excluded.deleted_at, updated_at=excluded.updated_at
+    finished_at=excluded.finished_at, deleted_at=excluded.deleted_at, updated_at=excluded.updated_at, synced_at=excluded.synced_at
   WHERE excluded.updated_at > tasks.updated_at`;
 
 async function putTasks(req: Request, env: Env) {
@@ -73,8 +76,10 @@ async function putTasks(req: Request, env: Env) {
 async function getTasks(url: URL, env: Env) {
   const since = url.searchParams.get("since") ?? "";
   if (since && !TS.test(since)) return bad("since must be ISO8601 UTC");
-  const { results } = await env.DB.prepare("SELECT * FROM tasks WHERE updated_at > ? ORDER BY updated_at").bind(since).all();
-  return json({ tasks: results, now: new Date().toISOString() });
+  // `now` is read before the query so a write landing mid-query is still after the client's next cursor.
+  const now = new Date().toISOString();
+  const { results } = await env.DB.prepare(`SELECT ${CLIENT_COLS} FROM tasks WHERE synced_at > ? ORDER BY synced_at`).bind(since).all();
+  return json({ tasks: results, now });
 }
 
 async function mcp(req: Request, env: Env) {
