@@ -9,9 +9,18 @@ import SwiftUI
 
 @main
 struct intervalwidgetApp: App {
+    @State private var timerManager = IntervalTimerManager()
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        MenuBarExtra {
+            ContentView(timerManager: timerManager)
+        } label: {
+            if timerManager.isRunning {
+                Label(timerManager.formattedCountdown, systemImage: "timer")
+            } else {
+                Label("", systemImage: "timer.circle")
+            }
         }
+        .menuBarExtraStyle(.window)
     }
 }
