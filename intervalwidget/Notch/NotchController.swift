@@ -47,6 +47,10 @@ final class NotchController {
         self.panel = panel
         reposition()
         applyVisibility()
+        // Opening the app again (Spotlight, Finder, Dock) has no window to show: pop the notch open instead.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reveal() }
+        }
 
         let poll = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -117,6 +121,15 @@ final class NotchController {
             // Only the running hover-open folds on its own; Start and Review stay put.
             if timer.phase == .running && hoverOpen && outsideTicks >= 6 { hoverOpen = false }
         }
+    }
+
+    /// Show and unfold the notch for a few seconds (folds again once the pointer stays away ~4 s).
+    func reveal() {
+        isShown = true
+        coveredByFullScreen = false
+        applyVisibility()
+        hoverOpen = true
+        outsideTicks = -80 // 0.05 s poll: ~4 s grace before the running hover-open folds
     }
 
     /// Cycle the window so it gives the keyboard back to the app underneath.
