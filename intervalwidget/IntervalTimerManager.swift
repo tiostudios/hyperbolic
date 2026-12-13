@@ -196,6 +196,7 @@ final class IntervalTimerManager {
 
     private func begin(name: String, minutes: Int, taskId: String?, prior: Int) {
         guard phase == .idle, restored else { return }  // never a second running row
+        beep("Hero")  // cheerful "you're on" cue
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
         taskName = title
@@ -253,7 +254,7 @@ final class IntervalTimerManager {
     }
 
     private func timeIsUp() {
-        beep("Hero")
+        beep("Sosumi")
         enterReview(timedOut: true)
     }
 
