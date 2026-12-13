@@ -11,6 +11,9 @@ import Foundation
         assert(ScreenChoice.pick(pref: "follow", followID: 7, ids: [1, 9]) == 1, "followed display unplugged")
         assert(ScreenChoice.pick(pref: "follow", followID: 7, ids: []) == nil, "no screens")
 
+        assert(ScreenChoice.pick(pref: "builtin", followID: 7, ids: [9, 1, 7], builtinID: 1) == 1, "built-in even when not main")
+        assert(ScreenChoice.pick(pref: "builtin", followID: nil, ids: [9, 7], builtinID: nil) == 9, "lid closed falls back to main")
+
         var d = ScreenDwell()
         assert(d.update(1, now: 0) == nil && d.update(1, now: 0.5) == nil, "not yet")
         assert(d.update(1, now: 0.7) == 1, "dwelled")

@@ -40,7 +40,7 @@ final class NotchController {
         self.timer = timer
         self.sync = sync
         edge = NotchEdge(rawValue: UserDefaults.standard.string(forKey: "notchEdge") ?? "") ?? .right
-        screenPref = UserDefaults.standard.string(forKey: "notch.screen") ?? ScreenChoice.follow
+        screenPref = UserDefaults.standard.string(forKey: "notch.screen") ?? ScreenChoice.builtin
         // App.init runs before NSApplication is fully up.
         DispatchQueue.main.async { [self] in start() }
     }
@@ -97,7 +97,8 @@ final class NotchController {
 
     private func currentScreen() -> NSScreen? {
         let screens = NSScreen.screens
-        guard let id = ScreenChoice.pick(pref: screenPref, followID: followID, ids: screens.compactMap(Self.displayID)) else { return nil }
+        let builtin = screens.compactMap(Self.displayID).first { CGDisplayIsBuiltin($0) != 0 }
+        guard let id = ScreenChoice.pick(pref: screenPref, followID: followID, ids: screens.compactMap(Self.displayID), builtinID: builtin) else { return nil }
         return screens.first { Self.displayID($0) == id }
     }
 

@@ -401,6 +401,7 @@ struct SettingsView: View {
                 Text("Show on").font(.system(size: 12))
                 Spacer(minLength: 0)
                 Picker("", selection: $controller.screenPref) {
+                    Text("This Mac's screen").tag(ScreenChoice.builtin)
                     Text("Follow the mouse").tag(ScreenChoice.follow)
                     Text("Main display").tag(ScreenChoice.main)
                     ForEach(NSScreen.screens, id: \.self) { s in
