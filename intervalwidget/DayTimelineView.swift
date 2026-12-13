@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Queue tab: the day as one vertical timeline (no scrolling; the hour scale fits the fixed panel).
-/// Click an empty future spot to add a task there; drag a queued block to pin it to a time, drag its bottom border to resize,
-/// double-click to edit, the play button to start.
 struct DayTimelineView: View {
     @Bindable var timerManager: IntervalTimerManager
 
@@ -34,28 +31,22 @@ private struct DayPlan: View {
     let timerManager: IntervalTimerManager
     let now: Date
     private static let left = 50.0
-    /// The block being dragged and where it would land.
     @State private var moving: (id: String, start: Date)?
     @State private var dragTop: Double?
-    /// Bottom-border resize: the live length, and where it began (minutes, points per hour).
     @State private var resizing: (id: String, minutes: Int)?
     @State private var resizeBase: (minutes: Int, pph: Double)?
-    /// Id of the queued block open in the editor (nil = adding at `draft`).
     @State private var editing: String?
     @State private var draftNote = ""
-    /// Inline add: the clicked time, title and length.
     @State private var draft: Date?
     @State private var draftTitle = ""
     @State private var draftMinutes = 60
     @FocusState private var draftFocused: Bool
     @Environment(\.notchExpanded) private var open
 
-    /// Earliest a queued task can start: now, or after the running task and every finished one (drops snap after them).
     private var anchor: Date { timerManager.anchor(now: now) }
 
     private func blocks(moving: (id: String, start: Date)?) -> [DayBlock] {
         let t = timerManager
-        // A stopped (paused) task is over for the day: it shows as not done at its real time.
         var out: [DayBlock] = t.completedToday.compactMap { e in
             guard e.id != t.activeTaskId, e.actualSeconds > 0, let s = e.startedAt else { return nil }
             return DayBlock(id: e.id, title: e.task, start: s, end: s.addingTimeInterval(TimeInterval(e.actualSeconds)),
@@ -73,7 +64,6 @@ private struct DayPlan: View {
 
     private func queued(_ id: String) -> QueueTask? { timerManager.queue.first { $0.id.uuidString == id } }
 
-    /// Drop is refused onto another pinned task; the block then snaps back.
     private func dropAllowed(_ m: (id: String, start: Date)) -> Bool {
         guard let q = queued(m.id) else { return false }
         let pinned = Set(timerManager.queue.filter { $0.plannedStart != nil }.map(\.id.uuidString))
@@ -98,7 +88,6 @@ private struct DayPlan: View {
         editing = b.id; draft = b.start; draftFocused = true
     }
 
-    /// Bottom-border drag on a queued or running block: live length while dragging, saved on release.
     private func resize(_ b: DayBlock, dy: Double, ended: Bool, pph: Double) {
         let base = resizeBase ?? (Int((b.end.timeIntervalSince(b.start) / 60).rounded()), pph)
         resizeBase = base
@@ -114,7 +103,7 @@ private struct DayPlan: View {
     var body: some View {
         let all = blocks(moving: moving)
         let planEnd = all.filter { $0.kind == .running || $0.kind == .queued }.map(\.end).max()
-        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)  // minus the header
+        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)
         let earliest = DayLayout.snap(anchor, up: true)
         let lanes = DayLayout.lanes(all.filter { $0.kind != .queued })
         let nextUp = all.filter { $0.kind == .queued }.map(\.id).first
@@ -135,11 +124,10 @@ private struct DayPlan: View {
             GeometryReader { geo in
                 let w = geo.size.width - Self.left
                 ZStack(alignment: .topLeading) {
-                    // Empty-spot click (future only) opens the inline editor there.
                     Color.clear.contentShape(Rectangle())
                         .frame(width: geo.size.width, height: lay.height)
                         .onTapGesture(coordinateSpace: .local) { p in
-                            if draft != nil { closeEditor(); return }  // a click outside the editor only closes it
+                            if draft != nil { closeEditor(); return }
                             let bottoms = all.filter { $0.kind == .queued || $0.kind == .running }.map { lay.y(min($0.end, lay.windowEnd)) - 1 }
                             if DayLayout.nearBottom(y: p.y, bottoms: bottoms) { return }
                             let d = lay.date(p.y)
@@ -162,7 +150,6 @@ private struct DayPlan: View {
                             .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 4))
                             .offset(y: lay.y(s.start))
                         }
-                        // Under the blocks so it never draws across the running block's text.
                         Rectangle().fill(NotchTheme.accent).frame(width: geo.size.width - 40, height: 2).offset(x: 40, y: lay.y(now) - 1)
                     }
                     .allowsHitTesting(false)
@@ -195,7 +182,6 @@ private struct DayPlan: View {
                                 moving = nil; dragTop = nil
                             })
                     }
-                    // Resize handles sit above the empty-space tap layer so a near miss under a block still resizes.
                     ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
                         let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
                         let lane = lanes[b.id] ?? (0, 1)
@@ -230,7 +216,7 @@ private struct DayPlan: View {
                     .onSubmit { saveDraft(at: d) }
                     .onKeyPress(.escape) { closeEditor(); return .handled }
             }
-            if editing != nil { HStack(spacing: 4) { // adding is title-only (60 min); duration chips only when editing
+            if editing != nil { HStack(spacing: 4) {
                 ForEach(IntervalTimerManager.durations + (IntervalTimerManager.durations.contains(draftMinutes) ? [] : [draftMinutes]), id: \.self) { m in
                     Button { draftMinutes = m; draftFocused = true } label: {
                         Text("\(m)m").font(.system(size: 11, weight: .semibold)).frame(width: 40, height: 22)
@@ -263,13 +249,12 @@ private struct BlockView: View {
 
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
     private var fits: Bool { height >= 15 }
-    /// Room for title + subtitle (12pt + 10pt lines plus a little air); below this the block uses one line.
     private var tall: Bool { height >= 34 }
     private var left: String { "\(max(Int(block.end.timeIntervalSince(now) / 60), 0))m left" }
     private var ink: Color {
         switch block.kind {
         case .running: Color(red: 0.02, green: 0.08, blue: 0.05)
-        case .done: Color(red: 0.02, green: 0.08, blue: 0.05) // done = same solid green as running (user)
+        case .done: Color(red: 0.02, green: 0.08, blue: 0.05)
         case .notDone: NotchTheme.warn.opacity(0.8)
         case .queued: Color(white: 0.93)
         }
@@ -332,7 +317,6 @@ private struct BlockView: View {
                 if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
                 Text(block.title).font(.system(size: 11)).lineLimit(1)
                 Spacer(minLength: 4)
-                // past blocks span the real work time, so their length is the time worked
                 Text("\(Int((block.end.timeIntervalSince(block.start) / 60).rounded()))m")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }.foregroundStyle(ink)
@@ -340,13 +324,11 @@ private struct BlockView: View {
     }
 }
 
-/// Invisible 14pt grab zone over a block's bottom edge; a 24x3 grip shows on hover.
 private struct ResizeHandle: View {
     let width: Double
     let cancel: () -> Void
     let resize: (Double, Bool) -> Void
     @State private var hovering = false
-    /// A cancelled drag (panel closed, focus lost) never calls onEnded; this resets anyway, so the preview length can't stick.
     @GestureState private var dragging = false
 
     var body: some View {

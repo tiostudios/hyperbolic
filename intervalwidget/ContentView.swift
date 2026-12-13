@@ -1,16 +1,9 @@
-//
-//  ContentView.swift
-//  intervalwidget
-//
-//  Created by Anh-Truc Lam on 05.04.26.
-//
 
 import SwiftUI
 import ServiceManagement
 import Combine
 import AVFoundation
 
-// MARK: - Root
 
 struct ContentView: View {
     @Bindable var timerManager: IntervalTimerManager
@@ -32,12 +25,10 @@ struct ContentView: View {
         }
     }
 
-    /// Now has something to show: a run, a review, or a queued task to start.
     private var nowEnabled: Bool { timerManager.phase != .idle || !timerManager.queue.isEmpty }
     private var landing: Tab { timerManager.phase == .running ? .now : .queue }
 
     var body: some View {
-        // Review stays on Now until saved.
         let tab = timerManager.phase == .review ? Tab.now : selectedTab == .now && !nowEnabled ? .queue : selectedTab
         VStack(spacing: 0) {
             Group {
@@ -63,14 +54,12 @@ struct ContentView: View {
         .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
         .preferredColorScheme(.dark)
         .tint(NotchTheme.accent)
-        // Opening lands on Now while a task runs, otherwise on the day plan.
         .onChange(of: timerManager.phase) { _, _ in selectedTab = landing }
         .onChange(of: open) { _, _ in selectedTab = landing }
         .onChange(of: nowEnabled) { _, on in if !on && selectedTab == .now { selectedTab = .queue } }
     }
 }
 
-// MARK: - Tab Bar
 
 struct TabBar: View {
     @Binding var selected: ContentView.Tab
@@ -100,7 +89,6 @@ struct TabBar: View {
     }
 }
 
-// MARK: - Shared bits
 
 extension View {
     func field() -> some View {
@@ -165,8 +153,6 @@ private struct Action: View {
     }
 }
 
-/// One plain rectangular bar: the time left in the current block, full at block start, emptying right to left
-/// (bottom to top when `vertical`). Check-ins are thin darker notches carved into it.
 struct SegmentBar: View {
     let timer: IntervalTimerManager
     var vertical = false
@@ -197,7 +183,6 @@ struct SegmentBar: View {
     }
 }
 
-/// Remaining time in the system font with the block length small and grey beside it.
 struct BlockReadout: View {
     let timer: IntervalTimerManager
 
@@ -217,7 +202,6 @@ private func fmt(_ minutes: Int) -> String {
     return m > 0 ? "\(h)h \(m)m" : "\(h)h"
 }
 
-/// Quick-add confirmation line.
 private struct AddedNote: View {
     let timerManager: IntervalTimerManager
     var body: some View {
@@ -227,9 +211,7 @@ private struct AddedNote: View {
     }
 }
 
-// MARK: - Now: Up next
 
-/// Nothing is running: the next queued task and the one way to start it from here.
 struct NextUpView: View {
     @Bindable var timerManager: IntervalTimerManager
 
@@ -252,7 +234,6 @@ struct NextUpView: View {
     }
 }
 
-// MARK: - Now: Running
 
 struct RunningView: View {
     @Bindable var timerManager: IntervalTimerManager
@@ -275,7 +256,6 @@ struct RunningView: View {
     }
 }
 
-// MARK: - Now: Review
 
 struct ReviewView: View {
     @Bindable var timerManager: IntervalTimerManager
@@ -318,7 +298,7 @@ struct ReviewView: View {
         .focusable().focusEffectDisabled().focused($rootFocused)
         .onAppear { rootFocused = true }
         .onKeyPress(phases: .down) { press in
-            guard !noteFocused else { return .ignored } // letters belong to the note field
+            guard !noteFocused else { return .ignored }
             switch press.characters.lowercased() {
             case "d": t.reviewDidFinish = true
             case "\r": save(false)
@@ -331,7 +311,6 @@ struct ReviewView: View {
     private func save(_ next: Bool) { if !timerManager.isSaving { timerManager.submitReview(startNext: next) } }
 }
 
-// MARK: - Today (KPIs only)
 
 struct TodayView: View {
     @Bindable var timerManager: IntervalTimerManager
@@ -367,7 +346,6 @@ struct TodayView: View {
     }
 }
 
-// MARK: - Settings (the menu bar icon can hide behind the camera notch)
 
 struct SettingsView: View {
     let sync: SyncClient

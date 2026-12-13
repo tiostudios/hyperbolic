@@ -4,15 +4,11 @@ import { z } from "zod";
 const ROW_CAP = 500;
 export const STATUSES = ["queued", "running", "paused", "done", "not_done"] as const;
 const DEFAULT_TZ = "Europe/Madrid";
-// A task's moment: when it finished, else started, else was created.
 const WHEN = "COALESCE(finished_at, started_at, created_at)";
-// The original plan; rows from before planned_minutes existed fall back to the timebox.
 const PLANNED = "COALESCE(planned_minutes, estimated_minutes)";
 const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start";
-// Every query goes through this CTE so soft-deleted rows never surface.
 const LIVE = "tasks AS (SELECT * FROM main.tasks WHERE deleted_at IS NULL)";
 
-/** Offset (ms) of `tz` from UTC at instant `ms`. Throws RangeError on a bad tz. */
 function tzOffset(ms: number, tz: string) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
@@ -21,13 +17,11 @@ function tzOffset(ms: number, tz: string) {
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
 }
 
-/** UTC ms of a wall-clock time in `tz`, given as `Date.UTC(...)` of that wall-clock time. */
 function wall(guess: number, tz: string) {
   const t = guess - tzOffset(guess, tz);
-  return guess - tzOffset(t, tz); // re-check across a DST change
+  return guess - tzOffset(t, tz);
 }
 
-/** UTC ISO instant of local midnight at the start of `date` (YYYY-MM-DD) in `tz`, shifted by `plus` days. */
 export function dayEdge(date: string, tz: string, plus = 0) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) throw new Error(`bad date "${date}", expected YYYY-MM-DD`);
@@ -89,31 +83,25 @@ export const getQueue = (db: D1Database) =>
 
 const FORBIDDEN = /\b(attach|detach|pragma|insert|update|delete|drop|alter|create|replace|vacuum|reindex)\b|load_extension|\bmain\s*\.|\btemp\s*\.|sqlite_|d1_|pragma_/i;
 
-/** D1 has no read-only connection, so the guard is textual and deliberately strict (false rejects are fine). */
 export async function runSql(db: D1Database, sql: string) {
   const q = sql.trim().replace(/;\s*$/, "");
   const m = /^(select|with)\b(\s+recursive\b)?/i.exec(q);
   if (!m) throw new Error("only SELECT statements are allowed");
   if (q.includes(";")) throw new Error("single statement only");
   if (FORBIDDEN.test(q)) throw new Error("query uses a forbidden keyword or table; query only the `tasks` table with SELECT");
-  // The CTE named `tasks` shadows the real table, so bare `tasks` hides soft-deleted rows.
   const full = m[1].toLowerCase() === "with"
     ? `WITH${m[2] ?? ""} ${LIVE}, ${q.slice(m[0].length).trimStart()}`
     : `WITH ${LIVE} ${q}`;
-  // shortcut: rows are capped after D1 returns them, so a huge result still costs a full fetch; wrap in LIMIT if that bites.
   const rows = (await db.prepare(full).all<Row>()).results;
   return { rows: rows.slice(0, ROW_CAP), truncated: rows.length > ROW_CAP };
 }
 
-// --- Writes: only queued (unstarted) tasks change; finished and running ones are history and never move. ---
 
 const SYNCED = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const FIVE_MIN = 300_000;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
-// A started task's span on the timeline: running to its timebox end, finished (done, not done, stopped) to start + worked time.
 const BLOCK_END = "julianday(started_at) + (CASE status WHEN 'running' THEN estimated_minutes * 60 ELSE actual_seconds END) / 86400.0";
 
-/** ISO8601 with offset, or "HH:mm" today in `tz`, to UTC ms. */
 export function parseStart(s: string, tz: string) {
   const t = ISO.test(s) ? Date.parse(s) : NaN;
   if (Number.isFinite(t)) return t;
@@ -123,7 +111,6 @@ export function parseStart(s: string, tz: string) {
   return wall(Date.UTC(y, mo - 1, d, +m[1], +m[2]), tz);
 }
 
-/** Refuses the past; a start inside a finished or running block moves to that block's end (rounded up to 5 min), cascading. */
 async function place(db: D1Database, at: number, tz: string) {
   if (at < Date.now() - 60_000) throw new Error("can't place in the past");
   const blocks = (await all(db,
@@ -154,14 +141,12 @@ export async function addTask(db: D1Database, a: { title: string; minutes: numbe
   return { ...(await getTask(db, id)), ...(p.note && { note: p.note }) };
 }
 
-/** Writes `set` to a live queued row. updated_at moves past the stored one so it wins last-write-wins on every laptop. */
 async function changeQueued(db: D1Database, id: string, set: Record<string, unknown>) {
   const row = (await all(db, "SELECT status, updated_at FROM tasks WHERE id = ?", id))[0] as { status: string; updated_at: string } | undefined;
   if (!row) throw new Error(`no task with id ${id}`);
   if (row.status !== "queued") throw new Error("finished or running tasks can't be changed");
   const updated = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
   const cols = Object.keys(set);
-  // Guarded on the read updated_at: a sync landing in between (e.g. the task just started) makes this a no-op.
   const r = await db.prepare(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(", ")}, updated_at = ?, synced_at = ${SYNCED}
     WHERE id = ? AND status = 'queued' AND deleted_at IS NULL AND updated_at = ?`).bind(...Object.values(set), updated, id, row.updated_at).run();
   if (!r.meta.changes) throw new Error("task changed meanwhile, read it again and retry");
@@ -193,7 +178,6 @@ const tz = z.string().optional().describe(`IANA time zone for local days, defaul
 const safe = (f: () => Promise<unknown>) => f().then(out, (e) => ({ ...out({ error: (e as Error).message }), isError: true }));
 
 export function createServer(db: D1Database, onWrite: () => Promise<void> = async () => {}) {
-  // every successful write pings connected apps (live push); failures throw before onWrite runs
   const wrote = async <T>(f: () => Promise<T>) => { const r = await f(); await onWrite(); return r; };
   const s = new McpServer({ name: "hyperbolic-mcp", version: "0.1.0" });
   const ro = { readOnlyHint: true };

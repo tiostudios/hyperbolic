@@ -54,7 +54,6 @@ describe("sync", () => {
   it("a late-uploaded row with an old updated_at is still pulled after the client's last now", async () => {
     const first = await get("?since=");
     await new Promise((r) => setTimeout(r, 5));
-    // laptop B stamped this before laptop A pulled, but uploads it after
     await put([row({ id: "late", updated_at: "2020-01-01T00:00:00.000Z" })]);
     const next = await get(`?since=${first.now}`);
     expect(next.tasks.map((t: any) => t.id)).toEqual(["late"]);

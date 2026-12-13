@@ -10,17 +10,13 @@ const STATUSES = ["queued", "running", "paused", "done", "not_done"] as const;
 
 export function openDb(path = process.env.INTERVAL_DB || DEFAULT_DB) {
   const db = new Database(path, { readonly: true, fileMustExist: true });
-  // Temp schema wins name lookup, so every bare `tasks` reference (incl. run_sql) hides soft-deleted rows.
   db.exec("CREATE TEMP VIEW tasks AS SELECT * FROM main.tasks WHERE deleted_at IS NULL");
   return db;
 }
 
-// A task's moment: when it finished, else started, else was created.
 const WHEN = "COALESCE(finished_at, started_at, created_at)";
-// The original plan; rows from before planned_minutes existed fall back to the timebox.
 const PLANNED = "COALESCE(planned_minutes, estimated_minutes)";
 
-/** Local-time day range [from, to] (YYYY-MM-DD, inclusive) -> UTC ISO bounds [start, end). */
 function bounds(from?: string, to?: string): [string | null, string | null] {
   const edge = (d: string | undefined, plus: number) => {
     if (!d) return null;
@@ -94,7 +90,7 @@ export function getQueue(db: Database.Database) {
 export function runSql(db: Database.Database, sql: string) {
   if (!/^\s*(select|with)\b/i.test(sql)) throw new Error("only SELECT statements are allowed");
   if (/\bmain\s*\./i.test(sql)) throw new Error("query the `tasks` view, not main.*");
-  const stmt = db.prepare(sql); // better-sqlite3 throws on multiple statements
+  const stmt = db.prepare(sql);
   if (!stmt.reader) throw new Error("only SELECT statements are allowed");
   const rows: unknown[] = [];
   for (const r of stmt.iterate()) {

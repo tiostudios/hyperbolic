@@ -1,5 +1,4 @@
 #!/bin/sh
-# Compiles the store, sync and timer manager with the tests (asserts on, -Onone, app's MainActor default) and runs each mode.
 set -e
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)

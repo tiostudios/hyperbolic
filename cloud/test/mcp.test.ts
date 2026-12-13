@@ -17,7 +17,6 @@ beforeEach(async () => {
   const tasks = [
     row({ id: "live", title: "live one", created_at: "2026-12-01T09:00:00.000Z", finished_at: "2026-12-01T09:30:00.000Z", updated_at: "2026-12-01T09:30:00.000Z" }),
     row({ id: "gone", title: "deleted one", created_at: "2026-12-01T09:00:00.000Z", finished_at: "2026-12-01T09:30:00.000Z", deleted_at: "2026-12-01T10:00:00.000Z", updated_at: "2026-12-01T10:00:00.000Z" }),
-    // 23:30Z on Dec 1 is already Dec 2 in Madrid (UTC+1)
     row({ id: "late", title: "late", status: "queued", created_at: "2026-12-01T23:30:00.000Z", updated_at: "2026-12-01T23:30:00.000Z" }),
   ];
   await SELF.fetch("https://x/api/tasks", { method: "PUT", headers: { ...bearer, "Content-Type": "application/json" }, body: JSON.stringify({ tasks }) });

@@ -11,7 +11,6 @@ const MAX_BODY = 2_000_000;
 const TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 const enc = new TextEncoder();
 
-// Hash both sides so the compare is constant-time and length-independent.
 async function same(a: string, b: string) {
   const [x, y] = await Promise.all([a, b].map((v) => crypto.subtle.digest("SHA-256", enc.encode(v))));
   return (crypto.subtle as unknown as { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean }).timingSafeEqual(x, y);
@@ -27,7 +26,6 @@ type Task = {
   check_in_minutes: number | null; planned_start: string | null; planned_minutes: number | null;
 };
 
-/** Returns the validated row or an error string. Never trusts extra fields: only known columns are copied. */
 function parseTask(r: any): Task | string {
   if (!r || typeof r !== "object") return "task must be an object";
   const str = (k: string, max: number) => typeof r[k] === "string" && r[k].length <= max;
@@ -52,7 +50,6 @@ function parseTask(r: any): Task | string {
   };
 }
 
-// synced_at is a server cursor and is never sent to clients.
 const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes";
 
 const UPSERT = `INSERT INTO tasks (${CLIENT_COLS},synced_at)
@@ -87,14 +84,12 @@ async function putTasks(req: Request, env: Env) {
 async function getTasks(url: URL, env: Env) {
   const since = url.searchParams.get("since") ?? "";
   if (since && !TS.test(since)) return bad("since must be ISO8601 UTC");
-  // `now` is read before the query so a write landing mid-query is still after the client's next cursor.
   const now = new Date().toISOString();
   const { results } = await env.DB.prepare(`SELECT ${CLIENT_COLS} FROM tasks WHERE synced_at > ? ORDER BY synced_at`).bind(since).all();
   return json({ tasks: results, now });
 }
 
 async function mcp(req: Request, env: Env) {
-  // Stateless: a fresh server+transport per request, nothing to leak between callers.
   const server = createServer(env.DB, () => notifyChanged(env));
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
@@ -104,10 +99,9 @@ async function mcp(req: Request, env: Env) {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    const path = url.pathname; // not decoded: the token is hex/base64url, so a raw compare is exact
+    const path = url.pathname;
     if (path === "/health") return new Response("ok");
     if (!env.HYPERBOLIC_TOKEN) return new Response("server misconfigured", { status: 500 });
-    // Token as path segment (/<token>/mcp) is for connector UIs with no header field. Never log req.url.
     const pathAuth = path.length > 5 && path.endsWith("/mcp") && path.startsWith("/");
     const bearer = req.headers.get("authorization") ?? "";
     const headerOk = bearer.startsWith("Bearer ") && (await same(bearer.slice(7), env.HYPERBOLIC_TOKEN));

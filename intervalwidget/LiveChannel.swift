@@ -1,9 +1,3 @@
-//
-//  LiveChannel.swift
-//  intervalwidget
-//
-//  WebSocket to the Worker's /live: the server says "changed", we pull. The 60 s poll stays as fallback.
-//
 
 import AppKit
 import Network
@@ -11,7 +5,6 @@ import Observation
 
 @MainActor @Observable
 final class LiveChannel {
-    /// True once the server answered our first ping on the current socket.
     private(set) var isLive = false
     var onChanged: (() -> Void)?
 
@@ -26,7 +19,6 @@ final class LiveChannel {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconnect() }
         }
-        // Both callbacks are delivered on the main queue. The path handler fires once at start too, which opens the first connection.
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             MainActor.assumeIsolated { self?.reconnect() }
@@ -34,7 +26,6 @@ final class LiveChannel {
         monitor.start(queue: .main)
     }
 
-    /// Drop the current socket (possibly dead after sleep or a network switch) and connect again with no delay.
     func reconnect() {
         loop?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
@@ -78,7 +69,6 @@ final class LiveChannel {
         }
     }
 
-    /// https://host -> wss://host/live (same base the HTTP sync uses).
     nonisolated static func liveURL(_ server: String) -> URL? {
         guard let base = URL(string: server), base.scheme != nil,
               var c = URLComponents(url: base.appendingPathComponent("live"), resolvingAgainstBaseURL: false) else { return nil }

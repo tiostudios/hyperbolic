@@ -1,10 +1,3 @@
-//
-//  SyncClient.swift
-//  intervalwidget
-//
-//  Cloud sync: local SQLite stays the working copy, the Worker is the shared copy.
-//  Push dirty rows, pull rows changed since last pull, last-write-wins on updated_at.
-//
 
 import Foundation
 import Security
@@ -15,13 +8,10 @@ nonisolated protocol SyncTransport {
     func push(_ rows: [SyncRow]) async throws
 }
 
-/// Pure sync step (no UI, no globals besides TaskStore), so tests drive it with a fake transport.
 nonisolated enum SyncEngine {
     static let epoch = "1970-01-01T00:00:00.000Z"
     static let batch = 500
 
-    /// Returns the `since` to use next time. Throws on network/server error; local data is never touched on failure
-    /// (dirty rows stay dirty, `since` only advances after a successful pull+upsert).
     static func run(transport: SyncTransport, since: String?) async throws -> String {
         while true {
             let rows = try TaskStore.fetchDirty(limit: batch)
@@ -101,16 +91,12 @@ enum SyncSettings {
 
 @MainActor @Observable
 final class SyncClient {
-    /// Shown in the menu: "never", "ok 14:03", or "error: ...".
     var status = "never"
-    /// Called after a pull so the manager can refresh today/queue.
     var onPulled: (() -> Void)?
     let live = LiveChannel()
-    /// "ok 14:52 · live"
     var line: String { live.isLive ? status + " · live" : status }
 
     private var running = false
-    /// A sync was requested while one ran; run once more so a mid-sync remote change is not missed.
     private var rerun = false
     private var lastStart = Date.distantPast
     private var debounce: Task<Void, Never>?
@@ -132,7 +118,6 @@ final class SyncClient {
         debounce = Task { try? await Task.sleep(for: delay); if !Task.isCancelled { await syncNow() } }
     }
 
-    /// Notch opened: pull now unless a sync started in the last 5 s.
     func syncIfStale() {
         guard Date.now.timeIntervalSince(lastStart) > 5 else { return }
         Task { await syncNow() }

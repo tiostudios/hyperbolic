@@ -1,13 +1,9 @@
-// Adapted from Codenotch (MIT, (c) 2026 Vinz), github.com/vinzdg/codenotch
-// Panel lifecycle, re-anchoring on screen changes and full-screen hiding follow
-// Codenotch's NotchWindowController; hover is a mouse-position poll instead of tracking areas.
 import AppKit
 import SwiftUI
 import Observation
 
 @Observable
 final class NotchController {
-    /// Hover-open while a task runs; every other phase is open by itself.
     var hoverOpen = false
     var mode: NotchMode {
         if timer.phase != .running { return .open }
@@ -16,11 +12,9 @@ final class NotchController {
     var edge: NotchEdge {
         didSet { UserDefaults.standard.set(edge.rawValue, forKey: "notchEdge"); reposition() }
     }
-    /// "follow" (default), "main" or a CGDirectDisplayID.
     var screenPref: String {
         didSet { UserDefaults.standard.set(screenPref, forKey: "notch.screen"); reposition(); updateFullScreen() }
     }
-    /// The user's Show/Hide toggle.
     var isShown = true { didSet { applyVisibility() } }
     private var coveredByFullScreen = false { didSet { applyVisibility() } }
 
@@ -41,20 +35,18 @@ final class NotchController {
         self.sync = sync
         edge = NotchEdge(rawValue: UserDefaults.standard.string(forKey: "notchEdge") ?? "") ?? .right
         screenPref = UserDefaults.standard.string(forKey: "notch.screen") ?? ScreenChoice.builtin
-        // App.init runs before NSApplication is fully up.
         DispatchQueue.main.async { [self] in start() }
     }
 
     private func start() {
         let panel = NotchPanel(contentRect: .zero)
         let host = NotchHostingView(rootView: AnyView(NotchRootView(controller: self, timer: timer, sync: sync)))
-        host.sizingOptions = [] // the panel's size is ours, not SwiftUI's ideal size
+        host.sizingOptions = []
         host.visibleScreenRect = { [unowned self] in rect(mode) }
         panel.contentView = host
         self.panel = panel
         reposition()
         applyVisibility()
-        // Opening the app again (Spotlight, Finder, Dock) has no window to show: pop the notch open instead.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reveal() }
         }
@@ -62,7 +54,6 @@ final class NotchController {
         let poll = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        // Default mode only: while a Picker's popup menu is tracking the poll pauses, so it cannot fold the panel under the menu.
         RunLoop.main.add(poll, forMode: .default)
         pollTimer = poll
 
@@ -73,7 +64,6 @@ final class NotchController {
         monitors.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateFullScreen() }
         })
-        // A click anywhere outside while the panel holds the keyboard folds it.
         if let click = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.mode != .pill, !self.rect(self.mode).contains(NSEvent.mouseLocation) else { return }
@@ -83,9 +73,7 @@ final class NotchController {
         }) { monitors.append(click) }
     }
 
-    // MARK: Geometry
 
-    /// The visible body in screen coordinates: flush with the chosen edge, pinned to the panel's top.
     private func rect(_ mode: NotchMode) -> NSRect {
         guard let f = panel?.frame else { return .zero }
         let s = NotchLayout.size(mode)
@@ -102,7 +90,6 @@ final class NotchController {
         return screens.first { Self.displayID($0) == id }
     }
 
-    /// Follow mode: move once the pointer has stayed on another display. Not while a text field has the keyboard or a mouse button is down (drag, resize).
     private func followMouse(_ panel: NotchPanel) {
         guard screenPref == ScreenChoice.follow else { return }
         let over = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }.flatMap(Self.displayID)
@@ -117,12 +104,10 @@ final class NotchController {
         guard let panel, let screen = currentScreen() else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
-        // Top of the notch sits 80pt under the menu bar (user: near top right, a bit lower).
         let y = screen.visibleFrame.maxY - 80 - s.height
         panel.setFrame(NSRect(x: x, y: y, width: s.width, height: s.height), display: true)
     }
 
-    // MARK: Hover
 
     private func tick() {
         guard let panel, panel.isVisible else { return }
@@ -146,28 +131,24 @@ final class NotchController {
         } else {
             insideTicks = 0
             outsideTicks += 1
-            // Only the running hover-open folds on its own; Start and Review stay put.
             if timer.phase == .running && hoverOpen && outsideTicks >= 6 { hoverOpen = false }
         }
     }
 
-    /// Show and unfold the notch for a few seconds (folds again once the pointer stays away ~4 s).
     func reveal() {
         isShown = true
         coveredByFullScreen = false
         applyVisibility()
         hoverOpen = true
-        outsideTicks = -80 // 0.05 s poll: ~4 s grace before the running hover-open folds
+        outsideTicks = -80
     }
 
-    /// Cycle the window so it gives the keyboard back to the app underneath.
     private func releaseKey() {
         guard let panel, panel.isKeyWindow else { return }
         panel.orderOut(nil)
         panel.orderFrontRegardless()
     }
 
-    // MARK: Visibility
 
     private func updateFullScreen() {
         coveredByFullScreen = FullScreenDetector.isFullScreenAppFrontmost(on: currentScreen())

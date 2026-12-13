@@ -10,13 +10,10 @@ import { createServer, openDb } from "./tools.js";
 
 export function startHttp(db: Database.Database, token: string | undefined, port: number) {
   if (!token) throw new Error("INTERVAL_MCP_TOKEN is required for HTTP mode");
-  // Hash first so the compare is constant-time and length-independent.
   const digest = (v: string) => createHash("sha256").update(v).digest();
   const want = digest(token);
   const same = (v: string) => timingSafeEqual(digest(v), want);
   const srv = createHttp(async (req, res) => {
-    // Two accepted forms: `Authorization: Bearer <token>` on /mcp, or the token as a path
-    // segment (/<token>/mcp) for connector UIs with no header field. Never log req.url.
     const path = req.url?.split("?")[0] ?? "";
     const auth = req.headers.authorization ?? "";
     if (path === "/mcp") {
@@ -28,7 +25,6 @@ export function startHttp(db: Database.Database, token: string | undefined, port
       res.writeHead(404).end();
       return;
     }
-    // Stateless: a fresh server+transport per request, nothing to leak between callers.
     const mcp: McpServer = createServer(db);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { transport.close(); mcp.close(); });

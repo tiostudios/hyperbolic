@@ -9,14 +9,11 @@ struct DayBlock: Identifiable, Equatable {
     let kind: Kind
 }
 
-/// Pure math for the Queue tab's day timeline: window, sleep bands, hour scale, queue stacking.
 enum DayLayout {
     static let bandHeight = 16.0
     static let maxPointsPerHour = 60.0
     static let sleepHours = 8
-    /// Sleep around a task stays open this long on each side.
     static let margin: TimeInterval = 600
-    /// A sleep leftover shorter than this is not worth a band.
     static let minBand: TimeInterval = 900
 
     struct Segment: Equatable { let start: Date; let end: Date; let collapsed: Bool }
@@ -40,7 +37,6 @@ enum DayLayout {
             return top
         }
 
-        /// Inverse of `y`: the time at a point on the timeline (inside a sleep band, proportional).
         func date(_ y: Double) -> Date {
             var top = 0.0
             for s in segments {
@@ -52,9 +48,6 @@ enum DayLayout {
         }
     }
 
-    /// Queued tasks laid out from `from` (now, or the running task's end). Pinned ones sit at their time, never before
-    /// `from` and pushed past an earlier pin if two collide; unpinned ones go back-to-back in queue order, each in the
-    /// first gap after the previous one that fits, so a pin pushes the following unpinned tasks later.
     static func planned(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> [DayBlock] {
         func block(_ q: (id: String, title: String, minutes: Int, at: Date?), _ s: Date) -> DayBlock {
             DayBlock(id: q.id, title: q.title, start: s, end: s.addingTimeInterval(TimeInterval(q.minutes * 60)), kind: .queued)
@@ -73,9 +66,6 @@ enum DayLayout {
         return (pins + flow).sorted { $0.start < $1.start }
     }
 
-    /// Extension cascade: walk `blocks` in time order (running block first, unpinned ones at their flowed start); a pinned
-    /// block that starts before the previous block ends moves to that end (snapped up to 5 min), and so on down the day.
-    /// Returns only the pins that moved. Pins never move earlier, so shrinking leaves them where they are.
     static func pushedPins(_ blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)]) -> [String: Date] {
         var moved: [String: Date] = [:], prevEnd = Date.distantPast
         for b in blocks {
@@ -86,8 +76,6 @@ enum DayLayout {
         return moved
     }
 
-    /// Side-by-side lanes for blocks that overlap in time (past and running ones; queued blocks never overlap): each
-    /// cluster of transitively overlapping blocks splits its width evenly. Returns lane index and lane count per id.
     static func lanes(_ blocks: [DayBlock]) -> [String: (lane: Int, count: Int)] {
         var out: [String: (lane: Int, count: Int)] = [:]
         var cluster: [(id: String, lane: Int)] = [], laneEnds: [Date] = [], clusterEnd = Date.distantPast
@@ -102,18 +90,13 @@ enum DayLayout {
         return out
     }
 
-    /// Earliest a queued task may start: now (rounded up to 5 min) or the running block's end, and never before a finished
-    /// block ends. Finished and running blocks never move; queued ones are planned after them.
     static func anchor(now: Date, runEnd: Date?, finishedEnds: [Date]) -> Date {
         ([runEnd ?? snap(now, up: true), now] + finishedEnds).max()!
     }
 
-    /// Pins to move for the whole queue: a pin before `from` (the anchor) slides to it, rounded up to 5 min, and the pins
-    /// after it cascade in order. Only queued ids come back, so finished and running rows are never written.
     static func pushedQueue(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> [String: Date] {
         let pins = Dictionary(queue.map { ($0.id, $0.at) }, uniquingKeysWith: { a, _ in a })
         let mins = Dictionary(queue.map { ($0.id, $0.minutes) }, uniquingKeysWith: { a, _ in a })
-        // A zero-minute block ending at `from` stands in for everything already started.
         var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] = [("", from, 0, false)]
         for b in planned(queue, from: from) {
             let at = pins[b.id] ?? nil
@@ -122,39 +105,31 @@ enum DayLayout {
         return pushedPins(blocks)
     }
 
-    /// Five-minute grid (local time zones are whole multiples of 5 min, so this matches the wall clock).
     static func snap(_ d: Date, up: Bool = false) -> Date {
         let n = d.timeIntervalSinceReferenceDate / 300
         return Date(timeIntervalSinceReferenceDate: (up ? n.rounded(.up) : n.rounded()) * 300)
     }
 
-    /// Bottom-border drag: a block of `minutes` dragged `dy` points (at `pointsPerHour`) snaps to 5 min, never below `min`.
     static func resizedMinutes(_ minutes: Int, dy: Double, pointsPerHour: Double, min floor: Int = 5) -> Int {
         max(Int(((Double(minutes) + dy / pointsPerHour * 60) / 5).rounded()) * 5, floor)
     }
 
-    /// Resize handle for a block spanning `top...bottom`: 14pt centred on the bottom edge (7 in, 7 out); a block under 24pt
-    /// keeps its bottom 8pt for moving, so the handle sits fully below it.
     static let handleHeight = 14.0, handleReach = 10.0
     static func handleTop(blockTop: Double, bottom: Double) -> Double {
         bottom - blockTop < 24 ? bottom : bottom - handleHeight / 2
     }
-    /// A click this close under a block's bottom edge belongs to its resize zone, not to "add a task".
     static func nearBottom(y: Double, bottoms: [Double]) -> Bool { bottoms.contains { y >= $0 - handleHeight / 2 && y <= $0 + handleReach } }
 
-    /// A drop may not land on another pinned task (unpinned ones just move out of the way).
     static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
         let end = start.addingTimeInterval(TimeInterval(minutes * 60))
         return pins.contains { $0.id != id && $0.start < end && $0.end > start }
     }
 
-    /// Orange rule: the plan runs past the midnight that closes the current waking day (waking day starts at 08:00).
     static func endsPastMidnight(planEnd: Date, now: Date, cal: Calendar = .current) -> Bool {
         let wake = now.addingTimeInterval(-TimeInterval(sleepHours * 3600))
         return planEnd >= cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: wake)!)
     }
 
-    /// Two hours before now (floored to the hour) to midnight; before 08:00, to 08:00; a plan past midnight reaches 08:00 next day.
     static func window(now: Date, planEnd: Date, cal: Calendar = .current) -> (Date, Date) {
         let hourStart = cal.dateInterval(of: .hour, for: now.addingTimeInterval(-7200))!.start
         let today = cal.startOfDay(for: now)
@@ -169,7 +144,7 @@ enum DayLayout {
         let total = we.timeIntervalSince(ws)
         func sec(_ d: Date) -> Double { d.timeIntervalSince(ws) }
 
-        var open: [(Double, Double)] = []  // task ranges plus margin, merged
+        var open: [(Double, Double)] = []
         for b in blocks.sorted(by: { $0.start < $1.start }) {
             let r = (sec(b.start) - margin, sec(b.end) + margin)
             if let last = open.last, r.0 <= last.1 { open[open.count - 1].1 = max(last.1, r.1) } else { open.append(r) }
