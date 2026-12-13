@@ -8,7 +8,27 @@ MCP uses the SDK's `WebStandardStreamableHTTPServerTransport`, stateless, JSON r
 - `GET /health` -> `ok`
 - `GET /api/tasks?since=<ISO8601 UTC or empty>` -> `{"tasks":[...],"now":"..."}`: every row (soft-deleted included) the server applied after `since` (server-side `synced_at`, never sent to clients; `now` is read before the query, use it as the next `since`), one response, no pagination. `since=1970-01-01T00:00:00.000Z` returns everything.
 - `PUT /api/tasks` `{"tasks":[...]}` (max 500) -> `{"applied":n,"now":"..."}`. A row is written only if it is new or its `updated_at` is strictly greater than the stored one. `updated_at` is stored exactly as sent. An empty or malformed `updated_at` is rejected with 400 (whole request).
-- `POST /mcp` (bearer header) or `POST /<token>/mcp` (for connector UIs with no header field). Tools: `list_tasks`, `day_summary`, `estimate_accuracy`, `get_queue`, `run_sql`; each date tool takes optional `tz` (IANA, default `Europe/Madrid`). Soft-deleted rows are hidden. `run_sql` is SELECT-only by a textual guard (D1 has no read-only connection).
+- `POST /mcp` (bearer header) or `POST /<token>/mcp` (for connector UIs with no header field). Read tools: `list_tasks`, `day_summary`, `estimate_accuracy`, `get_queue`, `run_sql`; write tools below; each date tool takes optional `tz` (IANA, default `Europe/Madrid`). Soft-deleted rows are hidden. `run_sql` is SELECT-only by a textual guard (D1 has no read-only connection).
+
+### Write tools (MCP)
+
+AIs place tasks into the plan; the notch app picks them up on its next pull (every 60 s, and when the notch opens).
+
+- `add_task(title, minutes=60, planned_start?, tz?)` inserts a queued task. `minutes` is 5..480 and sets both `planned_minutes` and `estimated_minutes`. Without `planned_start` the task flows into the first free gap.
+- `move_task(id, planned_start, tz?)` pins a queued task to a new start.
+- `update_task(id, title?, minutes?)` renames and/or resizes a queued task.
+- `delete_task(id)` soft-deletes a queued task (`deleted_at`), which syncs to every laptop.
+
+`planned_start` is ISO8601 with an offset or `HH:mm` (today in `tz`, default `Europe/Madrid`). `title` is trimmed, 1..200 chars.
+
+Rules, enforced by the server:
+
+1. Only queued tasks that are not deleted can change. Done, not done, stopped (`paused`) and running tasks return `finished or running tasks can't be changed`.
+2. `planned_start` earlier than now minus 1 minute returns `can't place in the past`.
+3. A `planned_start` inside a started task's span snaps to that task's end, rounded up to 5 min. The span of a running task is start to start + `estimated_minutes`; of a finished one, start to start + `actual_seconds`. Snapping cascades through back-to-back tasks, and the result carries a `note` saying where the task went.
+4. Every write stamps `updated_at` with server time (or 1 ms past the stored value if that is later), so it wins last-write-wins and every laptop pulls it.
+
+The app enforces the same rules for itself. After every pull and on open it moves pinned queued tasks that sit in the past or on a running or finished block to just after it (rounded up to 5 min), cascading the pins behind them. It never writes a finished or running row. A dragged block can't be dropped before that point either.
 
 The token is in the URL for the path form, so keep it out of logs and shared screenshots.
 

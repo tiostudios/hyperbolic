@@ -54,6 +54,19 @@ import Foundation
         assert(DayLayout.pushedPins([pb("r", at(13, 14), 30, false), pb("a", at(13, 15), 30)]).isEmpty, "shrink leaves pins")
         assert(DayLayout.pushedPins([pb("r", at(13, 14), 60, false), pb("u", at(13, 15), 60, false), pb("a", at(13, 15, 30), 30)]) == ["a": at(13, 16)], "unpinned flow pushes pin")
 
+        // Placement resolution: the anchor is now (up to 5 min), the running end, and never before a finished block ends.
+        assert(DayLayout.anchor(now: at(13, 14, 2), runEnd: nil, finishedEnds: [at(13, 13, 50)]) == at(13, 14, 5), "now, snapped up")
+        assert(DayLayout.anchor(now: at(13, 14, 2), runEnd: at(13, 14, 40), finishedEnds: [at(13, 13, 50)]) == at(13, 14, 40), "after the running block")
+        assert(DayLayout.anchor(now: at(13, 14, 5), runEnd: nil, finishedEnds: [at(13, 14, 12)]) == at(13, 14, 12), "after a finished block that ends later")
+        let queue: [(id: String, title: String, minutes: Int, at: Date?)] =
+            [("a", "a", 30, at(13, 14)), ("b", "b", 30, at(13, 14, 20)), ("c", "c", 30, at(13, 16)), ("u", "u", 15, nil)]
+        let onDone = DayLayout.pushedQueue(queue, from: DayLayout.anchor(now: at(13, 14, 5), runEnd: nil, finishedEnds: [at(13, 14, 12)]))
+        assert(onDone == ["a": at(13, 14, 15), "b": at(13, 14, 45)], "pins on a finished block move after it and cascade; c has room: \(onDone)")
+        let onRun = DayLayout.pushedQueue(queue, from: DayLayout.anchor(now: at(13, 14, 5), runEnd: at(13, 15), finishedEnds: []))
+        assert(onRun == ["a": at(13, 15), "b": at(13, 15, 30)], "pins under the running block move after it: \(onRun)")
+        assert(DayLayout.pushedQueue([("p", "p", 30, at(13, 10))], from: at(13, 14, 2)) == ["p": at(13, 14, 5)], "a past pin floats to now")
+        assert(DayLayout.pushedQueue([("p", "p", 30, at(13, 16))], from: at(13, 14, 2)).isEmpty, "a future pin stays")
+
         // Late night: sleep collapses around the task, like the design (23:00 to 08:00).
         let n = DayLayout.layout(now: at(14, 1, 10), blocks: [block(at(14, 0, 40), at(14, 1, 40)), block(at(14, 1, 40), at(14, 2, 10))], availableHeight: 400, cal: cal)
         assert(n.windowStart == at(13, 23) && n.windowEnd == at(14, 8), "night window")

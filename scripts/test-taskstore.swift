@@ -380,6 +380,21 @@ import SQLite3
         assert(m.completedToday.first { $0.id == pin.taskId }?.plannedMinutes == 45)
         let o = m.overEstimate!
         assert(abs(o - (1.0 + 83.0 / 45) / 2) < 0.02, "Over estimate = mean worked/planned over finished tasks: \(o)")
+        // placement after a pull: queued pins in the past or on a finished block move after it; finished rows are never written
+        let fin = SyncRow(id: "F", title: "finished", estimated_minutes: 30, actual_seconds: 25 * 60, status: "done", created_at: ago(20 * 60),
+                          started_at: ago(20 * 60), finished_at: ago(-5 * 60), updated_at: "2026-01-01T00:00:00.000Z")
+        let onTop = SyncRow(id: "P1", title: "ai pinned", estimated_minutes: 30, created_at: ago(60), updated_at: "2026-01-01T00:00:01.000Z", planned_start: ago(60))
+        let past = SyncRow(id: "P2", title: "ai past", estimated_minutes: 15, created_at: ago(60), updated_at: "2026-01-01T00:00:02.000Z", planned_start: ago(7200))
+        try TaskStore.upsertRemote([fin, onTop, past])
+        m.refreshCompleted()
+        try await settle()
+        let finEnd = Date().addingTimeInterval(5 * 60)
+        let ms = ISO8601DateFormatter(); ms.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let p1 = ms.date(from: field("P1", "planned_start")!)!, p2 = ms.date(from: field("P2", "planned_start")!)!
+        assert(p2 >= finEnd.addingTimeInterval(-2) && p2 < finEnd.addingTimeInterval(5 * 60), "earliest pin moves after the finished block: \(p2)")
+        assert(p1 == p2.addingTimeInterval(15 * 60), "the next pin cascades behind it: \(p1)")
+        assert(field("P1", "dirty") == "1" && field("P2", "dirty") == "1", "moved pins sync")
+        assert(field("F", "dirty") == "0" && field("F", "updated_at") == "2026-01-01T00:00:00.000Z" && field("F", "planned_start") == nil, "finished row untouched")
         print("runs OK")
     }
 

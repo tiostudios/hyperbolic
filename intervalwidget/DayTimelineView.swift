@@ -49,8 +49,8 @@ private struct DayPlan: View {
     @State private var draftMinutes = 60
     @FocusState private var draftFocused: Bool
 
-    /// Earliest a queued task can start: now, or the running task's end.
-    private var anchor: Date { max(timerManager.runWindow?.end ?? DayLayout.snap(now, up: true), now) }
+    /// Earliest a queued task can start: now, or after the running task and every finished one (drops snap after them).
+    private var anchor: Date { timerManager.anchor(now: now) }
 
     private func blocks(moving: (id: String, start: Date)?) -> [DayBlock] {
         let t = timerManager

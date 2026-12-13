@@ -102,15 +102,20 @@ enum DayLayout {
         return out
     }
 
-    /// Pins to move for the whole queue: behind the running block, or, with nothing running (`run` nil), floating from `from`
-    /// (now rounded up to 5 min) so a pin in the past slides to `from` and the pins after it cascade in order.
-    static func pushedQueue(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], run: (start: Date, end: Date)?, from: Date) -> [String: Date] {
+    /// Earliest a queued task may start: now (rounded up to 5 min) or the running block's end, and never before a finished
+    /// block ends. Finished and running blocks never move; queued ones are planned after them.
+    static func anchor(now: Date, runEnd: Date?, finishedEnds: [Date]) -> Date {
+        ([runEnd ?? snap(now, up: true), now] + finishedEnds).max()!
+    }
+
+    /// Pins to move for the whole queue: a pin before `from` (the anchor) slides to it, rounded up to 5 min, and the pins
+    /// after it cascade in order. Only queued ids come back, so finished and running rows are never written.
+    static func pushedQueue(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> [String: Date] {
         let pins = Dictionary(queue.map { ($0.id, $0.at) }, uniquingKeysWith: { a, _ in a })
         let mins = Dictionary(queue.map { ($0.id, $0.minutes) }, uniquingKeysWith: { a, _ in a })
-        // With nothing running, a zero-minute block ending at `from` stands in for it.
-        var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] =
-            [("", run?.start ?? from, run.map { Int($0.end.timeIntervalSince($0.start) / 60 + 0.5) } ?? 0, false)]
-        for b in planned(queue, from: run?.end ?? from) {
+        // A zero-minute block ending at `from` stands in for everything already started.
+        var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] = [("", from, 0, false)]
+        for b in planned(queue, from: from) {
             let at = pins[b.id] ?? nil
             blocks.append((b.id, at ?? b.start, mins[b.id] ?? 0, at != nil))
         }

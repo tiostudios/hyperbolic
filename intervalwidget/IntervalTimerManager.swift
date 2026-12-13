@@ -173,6 +173,14 @@ final class IntervalTimerManager {
 
     var checkInMinutesRunning: Int { checkInEvery / 60 }
 
+    /// Earliest a queued task may start: after the running block and every finished block today (drag and placement).
+    func anchor(now: Date) -> Date {
+        DayLayout.anchor(now: now, runEnd: runWindow?.end, finishedEnds: completedToday.compactMap { e in
+            guard e.id != activeTaskId, e.actualSeconds > 0, let s = e.startedAt else { return nil }
+            return s.addingTimeInterval(TimeInterval(e.actualSeconds))
+        })
+    }
+
     // MARK: - Stats (Today tab)
 
     /// Entries that ended today (a stopped one counts as not done), not the one running now.
@@ -390,13 +398,12 @@ final class IntervalTimerManager {
         }
     }
 
-    /// "If a task gets extended, everything else is pushed down": after an extension, pinned queued tasks that now
-    /// overlap the block before them move to its end. Each move is a normal pin write (syncs).
+    /// Placement resolution (after an extension, every pull, on open, every 5 min): pinned queued tasks in the past or on top
+    /// of a running or finished block move after it, and the pins behind them cascade. Each move is a normal pin write (syncs).
     private func pushPins() {
         guard phase != .review else { return }
         let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
-        let from = max(runWindow?.end ?? DayLayout.snap(Date(), up: true), Date())
-        for (id, start) in DayLayout.pushedQueue(q, run: runWindow, from: from) { if let u = UUID(uuidString: id) { plan(u, at: start) } }
+        for (id, start) in DayLayout.pushedQueue(q, from: anchor(now: Date())) { if let u = UUID(uuidString: id) { plan(u, at: start) } }
     }
 
     private func flash(_ text: String) {
