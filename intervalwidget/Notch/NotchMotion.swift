@@ -35,7 +35,7 @@ enum NotchLayout {
 
     static func size(_ mode: NotchMode) -> CGSize {
         switch mode {
-        case .pill: CGSize(width: 46, height: 136)
+        case .pill: CGSize(width: 54, height: 250)
         case .open: expanded
         }
     }
