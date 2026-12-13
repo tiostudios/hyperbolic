@@ -159,7 +159,8 @@ final class IntervalTimerManager {
 
     var blockSecondsTotal: Double { blockSeconds }
 
-    var formattedBlock: String { Self.clock(Int(blockSeconds.rounded())) }
+    /// The timebox as set (incl. +30), e.g. "30:00", not the odd remainder of a restored block.
+    var formattedBlock: String { Self.clock(estimatedTotalSeconds) }
 
     var formattedRemaining: String { Self.clock(totalSecondsRemaining) }
 
