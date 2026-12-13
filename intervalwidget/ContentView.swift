@@ -14,7 +14,7 @@ struct ContentView: View {
     @Bindable var timerManager: IntervalTimerManager
     let sync: SyncClient
     let controller: NotchController
-    @State private var selectedTab: Tab = .now
+    @State private var selectedTab: Tab = .queue
     @Environment(\.notchExpanded) private var open
 
     enum Tab: String, CaseIterable {
@@ -30,6 +30,8 @@ struct ContentView: View {
         }
     }
 
+    private var landing: Tab { timerManager.phase == .running ? .now : .queue }
+
     var body: some View {
         // Review stays on Now until saved.
         let tab = timerManager.phase == .review ? Tab.now : selectedTab
@@ -42,7 +44,7 @@ struct ContentView: View {
                     case .running: RunningView(timerManager: timerManager)
                     case .review:  ReviewView(timerManager: timerManager)
                     }
-                case .queue: QueueView(timerManager: timerManager)
+                case .queue: DayTimelineView(timerManager: timerManager)
                 case .today: TodayView(timerManager: timerManager)
                 case .settings: SettingsView(sync: sync, controller: controller)
                 }
@@ -57,9 +59,9 @@ struct ContentView: View {
         .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
         .preferredColorScheme(.dark)
         .tint(NotchTheme.accent)
-        // Opening always lands on Now.
-        .onChange(of: timerManager.phase) { _, _ in selectedTab = .now }
-        .onChange(of: open) { _, _ in selectedTab = .now }
+        // Opening lands on Now while a task runs, otherwise on the day plan.
+        .onChange(of: timerManager.phase) { _, _ in selectedTab = landing }
+        .onChange(of: open) { _, _ in selectedTab = landing }
     }
 }
 
@@ -94,7 +96,7 @@ struct TabBar: View {
 
 // MARK: - Shared bits
 
-private extension View {
+extension View {
     func field() -> some View {
         self.textFieldStyle(.plain)
             .font(.system(size: 14))
@@ -363,85 +365,6 @@ struct ReviewView: View {
     }
 
     private func save(_ next: Bool) { if !timerManager.isSaving { timerManager.submitReview(startNext: next) } }
-}
-
-// MARK: - Queue
-
-struct QueueView: View {
-    @Bindable var timerManager: IntervalTimerManager
-
-    var body: some View {
-        let t = timerManager
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Queue").font(.system(size: 19, weight: .semibold))
-                Spacer()
-                Text("\(fmt(t.plannedMinutes)) planned").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-            }
-            HStack(spacing: 6) {
-                TextField("Brain dump a task, press Enter", text: $timerManager.newQueueName).field()
-                    .onSubmit { t.addFromQueueField() }
-                Button {
-                    let d = IntervalTimerManager.durations
-                    t.newQueueMinutes = d[((d.firstIndex(of: t.newQueueMinutes) ?? -1) + 1) % d.count]
-                } label: {
-                    Text("\(t.newQueueMinutes)m").font(.system(size: 13, weight: .semibold))
-                        .frame(width: 52, height: 38)
-                        .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.2), lineWidth: 1))
-                }.buttonStyle(.plain).help("Tap to change the duration")
-            }
-            AddedNote(timerManager: t)
-
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(t.pausedToday) { e in
-                        Row(icon: "arrow.counterclockwise", tint: true, title: e.task,
-                            sub: "Paused · \(e.actualMinutes)m worked · \(e.remainingMinutes)m left", label: "Resume",
-                            go: { t.resume(e) }, delete: { t.deleteCompleted(entry: e) })
-                    }
-                    ForEach(t.queue) { q in
-                        Row(icon: "play.fill", tint: false, title: q.name, sub: nil, label: "\(q.minutes)m",
-                            go: { t.startQueued(q) }, delete: { t.removeFromQueue(id: q.id) })
-                    }
-                    if t.queue.isEmpty && t.pausedToday.isEmpty {
-                        Text("Nothing waiting.").font(.system(size: 12)).foregroundStyle(NotchTheme.dim).padding(.top, 24)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .onAppear { t.refreshCompleted() }
-        .animation(.easeInOut(duration: 0.15), value: t.addedNote)
-    }
-
-    private struct Row: View {
-        let icon: String, tint: Bool, title: String, sub: String?, label: String
-        let go: () -> Void, delete: () -> Void
-
-        var body: some View {
-            HStack(spacing: 10) {
-                Button(action: go) {
-                    Image(systemName: icon).font(.system(size: 12, weight: .bold))
-                        .frame(width: 34, height: 34)
-                        .foregroundStyle(tint ? NotchTheme.accent : Color(red: 0.02, green: 0.08, blue: 0.05))
-                        .background(tint ? NotchTheme.accent.opacity(0.15) : NotchTheme.accent, in: Circle())
-                        .contentShape(Circle())
-                }.buttonStyle(.plain).help(tint ? "Resume" : "Start")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 13)).lineLimit(1)
-                    if let sub { Text(sub).font(.system(size: 10.5)).foregroundStyle(NotchTheme.dim).lineLimit(1) }
-                }
-                Spacer(minLength: 4)
-                Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint ? NotchTheme.accent : .white.opacity(0.85))
-                Button(action: delete) {
-                    Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(Color.red.opacity(0.7)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Delete")
-            }
-            .padding(.vertical, 7)
-            .overlay(alignment: .bottom) { Divider().overlay(Color.white.opacity(0.07)) }
-        }
-    }
 }
 
 // MARK: - Today (KPIs only)

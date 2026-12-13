@@ -24,7 +24,7 @@ enum NotchLayout {
     static let flare: CGFloat = 16
     static let corner: CGFloat = 22
     static let side: CGFloat = 14
-    static let contentSize = CGSize(width: 340, height: 430)
+    static let contentSize = CGSize(width: 340, height: 560)
 
     private static func body(_ c: CGSize) -> CGSize {
         CGSize(width: c.width + 2 * side, height: c.height + 2 * (flare + 12))

@@ -167,6 +167,9 @@ final class IntervalTimerManager {
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
 
+    /// Start and end of the live run, for the day timeline.
+    var runWindow: (start: Date, end: Date)? { phase == .running ? startedAt.map { ($0, endsAt) } : nil }
+
     var checkInMinutesRunning: Int { checkInEvery / 60 }
 
     // MARK: - Stats (Today tab)
