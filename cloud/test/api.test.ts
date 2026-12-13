@@ -61,6 +61,17 @@ describe("sync", () => {
     expect(next.tasks[0]).not.toHaveProperty("synced_at");
     expect((await get(`?since=${next.now}`)).tasks).toEqual([]);
   });
+  it("check_in_minutes round-trips, defaults to null, and is validated", async () => {
+    await put([row({ id: "c1", check_in_minutes: 15 }), row({ id: "c2" })]);
+    const { tasks } = await get();
+    const by = Object.fromEntries(tasks.map((t: any) => [t.id, t]));
+    expect(by.c1.check_in_minutes).toBe(15);
+    expect(by.c2.check_in_minutes).toBeNull();
+    await put([row({ id: "c1", check_in_minutes: null, updated_at: "2026-12-02T00:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "c1").check_in_minutes).toBeNull();
+    for (const bad of [0, 121, 2.5, "10"]) expect((await put([row({ check_in_minutes: bad })])).status).toBe(400);
+    expect((await put([row({ id: "c3", check_in_minutes: 1 }), row({ id: "c4", check_in_minutes: 120 })])).status).toBe(200);
+  });
   it("400 on bad input", async () => {
     expect((await put([row({ status: "bogus" })])).status).toBe(400);
     expect((await put([row({ updated_at: "yesterday" })])).status).toBe(400);
