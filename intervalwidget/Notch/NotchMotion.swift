@@ -17,7 +17,7 @@ enum NotchMotion {
     }
 }
 
-/// pill: ring + time while a task runs; bubble: the check-in question; open: the full panel.
+/// pill: vertical bar + time left while a task runs; bubble: the check-in question; open: the full panel.
 enum NotchMode { case pill, bubble, open }
 
 enum NotchLayout {
@@ -36,7 +36,7 @@ enum NotchLayout {
 
     static func size(_ mode: NotchMode) -> CGSize {
         switch mode {
-        case .pill: CGSize(width: 50, height: 96)
+        case .pill: CGSize(width: 46, height: 136)
         case .bubble: body(bubbleContent)
         case .open: expanded
         }
@@ -46,6 +46,7 @@ enum NotchLayout {
 enum NotchTheme {
     static let accent = Color(red: 0.30, green: 0.88, blue: 0.62)
     static let card = Color(red: 10 / 255, green: 10 / 255, blue: 10 / 255)
+    static let warn = Color(red: 1, green: 0.70, blue: 0.48)
     static let dim = Color.white.opacity(0.55)
     static let cardStroke = Color.white.opacity(0.10)
 }

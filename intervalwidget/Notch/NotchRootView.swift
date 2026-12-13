@@ -4,6 +4,7 @@ import SwiftUI
 struct NotchRootView: View {
     let controller: NotchController
     let timer: IntervalTimerManager
+    let sync: SyncClient
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
@@ -17,13 +18,13 @@ struct NotchRootView: View {
             .frame(width: size.width, height: size.height)
             .background(shape.fill(Color.black))
             .overlay { // collapsed readout, centred in the pill
-                PillReadout(timer: timer)
+                PillReadout(timer: timer, edge: controller.edge)
                     .opacity(open ? 0 : 1)
                     .animation(NotchMotion.crossfade, value: open)
             }
             .overlay(alignment: align) { // unfolded body, fixed size and clipped by the shape while it grows
                 Group {
-                    if mode == .bubble { CheckInBubble(timerManager: timer) } else { ContentView(timerManager: timer) }
+                    if mode == .bubble { CheckInBubble(timerManager: timer) } else { ContentView(timerManager: timer, sync: sync, controller: controller) }
                 }
                 .padding(.horizontal, NotchLayout.side)
                 .padding(.vertical, NotchLayout.flare + 12)
@@ -38,19 +39,30 @@ struct NotchRootView: View {
     }
 }
 
-/// What the collapsed pill shows: a progress ring and the time left while a task runs.
+/// What the collapsed pill shows while a task runs: a vertical bar that fills top to bottom
+/// (time used, like a timeline reading down) with a tick per check-in, and the time left under it.
 private struct PillReadout: View {
     let timer: IntervalTimerManager
+    let edge: NotchEdge
+
+    /// "42m", or m:ss under 10 minutes.
+    private var left: String {
+        let s = timer.totalSecondsRemaining
+        return s < 600 ? String(format: "%d:%02d", s / 60, s % 60) : "\((s + 59) / 60)m"
+    }
 
     var body: some View {
         if timer.phase == .running {
-            VStack(spacing: 5) {
-                RingView(progress: timer.progress)
-                Text(timer.formattedRemaining)
+            VStack(spacing: 6) {
+                TimeBar(timer: timer, vertical: true, thickness: 7, pulse: timer.secondsUntilCheckIn <= 10)
+                Text(left)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))
-                    .minimumScaleFactor(0.6)
+                    .lineLimit(1).minimumScaleFactor(0.6)
             }
+            .padding(.vertical, NotchLayout.flare + 6)
+            .padding(.horizontal, 4)
+            .offset(x: edge == .right ? -NotchLayout.flare / 2 : NotchLayout.flare / 2) // centre on the body, not the flare
         }
     }
 }

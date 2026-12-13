@@ -17,10 +17,10 @@ struct intervalwidgetApp: App {
     init() {
         let timer = IntervalTimerManager()
         _timerManager = State(initialValue: timer)
-        _notch = State(initialValue: NotchController(timer: timer))
         let sync = SyncClient()
         sync.onPulled = { [weak timer] in timer?.refreshCompleted() }
         sync.start()
+        _notch = State(initialValue: NotchController(timer: timer, sync: sync))
         _sync = State(initialValue: sync)
     }
 

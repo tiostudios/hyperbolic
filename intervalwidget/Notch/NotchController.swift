@@ -21,6 +21,7 @@ final class NotchController {
     private var coveredByFullScreen = false { didSet { applyVisibility() } }
 
     @ObservationIgnored private let timer: IntervalTimerManager
+    @ObservationIgnored private let sync: SyncClient
     @ObservationIgnored private var panel: NotchPanel?
     @ObservationIgnored private var pollTimer: Timer?
     @ObservationIgnored private var monitors: [Any] = []
@@ -29,8 +30,9 @@ final class NotchController {
     @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var lastMode: NotchMode = .open
 
-    init(timer: IntervalTimerManager) {
+    init(timer: IntervalTimerManager, sync: SyncClient) {
         self.timer = timer
+        self.sync = sync
         edge = NotchEdge(rawValue: UserDefaults.standard.string(forKey: "notchEdge") ?? "") ?? .right
         // App.init runs before NSApplication is fully up.
         DispatchQueue.main.async { [self] in start() }
@@ -38,7 +40,7 @@ final class NotchController {
 
     private func start() {
         let panel = NotchPanel(contentRect: .zero)
-        let host = NotchHostingView(rootView: AnyView(NotchRootView(controller: self, timer: timer)))
+        let host = NotchHostingView(rootView: AnyView(NotchRootView(controller: self, timer: timer, sync: sync)))
         host.sizingOptions = [] // the panel's size is ours, not SwiftUI's ideal size
         host.visibleScreenRect = { [unowned self] in rect(mode) }
         panel.contentView = host

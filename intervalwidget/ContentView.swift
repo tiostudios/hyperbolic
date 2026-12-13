@@ -6,22 +6,26 @@
 //
 
 import SwiftUI
+import ServiceManagement
 
 // MARK: - Root
 
 struct ContentView: View {
     @Bindable var timerManager: IntervalTimerManager
+    let sync: SyncClient
+    let controller: NotchController
     @State private var selectedTab: Tab = .now
     @Environment(\.notchExpanded) private var open
 
     enum Tab: String, CaseIterable {
-        case now = "Now", queue = "Queue", today = "Today"
+        case now = "Now", queue = "Queue", today = "Today", settings = "Settings"
 
         var icon: String {
             switch self {
             case .now: "timer"
             case .queue: "list.bullet"
             case .today: "chart.bar"
+            case .settings: "gearshape"
             }
         }
     }
@@ -44,6 +48,7 @@ struct ContentView: View {
                     }
                 case .queue: QueueView(timerManager: timerManager)
                 case .today: TodayView(timerManager: timerManager)
+                case .settings: SettingsView(sync: sync, controller: controller)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -72,9 +77,9 @@ struct TabBar: View {
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tab.icon).font(.system(size: 13, weight: .medium))
-                        Text(tab.rawValue).font(.system(size: 10, weight: .medium))
+                        Text(tab == .settings ? " " : tab.rawValue).font(.system(size: 10, weight: .medium)) // gear: icon only, label keeps the row height
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: tab == .settings ? 48 : .infinity)
                     .padding(.vertical, 8)
                     .foregroundStyle(selected == tab ? NotchTheme.accent : NotchTheme.dim)
                     .background(selected == tab ? NotchTheme.accent.opacity(0.08) : Color.clear)
@@ -155,32 +160,39 @@ private struct Action: View {
     }
 }
 
-/// Progress ring; `pulse` adds the mint check-in dot.
-struct RingView: View {
-    let progress: Double
-    var size: CGFloat = 24
-    var line: CGFloat = 3
+/// Progress bar with a tick at every check-in. Fills left→right, or top→bottom when `vertical`.
+/// Full progress turns it orange (time is up or over). `pulse` makes it glow.
+struct TimeBar: View {
+    let timer: IntervalTimerManager
+    var vertical = false
+    var thickness: CGFloat = 8
     var pulse = false
     @State private var on = false
 
     var body: some View {
-        ZStack {
-            Circle().stroke(Color.white.opacity(0.14), lineWidth: line)
-            Circle()
-                .trim(from: 0, to: max(0.001, progress))
-                .stroke(NotchTheme.accent, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 1), value: progress)
-        }
-        .frame(width: size, height: size)
-        .overlay(alignment: .topTrailing) {
-            if pulse {
-                Circle().fill(NotchTheme.accent).frame(width: 9, height: 9)
-                    .shadow(color: NotchTheme.accent.opacity(on ? 0.9 : 0.2), radius: on ? 6 : 1)
-                    .offset(x: 3, y: -3)
-                    .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = true } }
+        let p = timer.progress
+        let total = max(timer.estimatedTotalSeconds / 60, 1), every = timer.checkInMinutesRunning
+        // shortcut: ticks count from the start; after +30 or a resume the real check-ins can sit off the grid.
+        let ticks = every > 0 && total / every <= 60 ? Array(stride(from: every, to: total, by: every)) : []
+        let color = p >= 1 ? NotchTheme.warn : NotchTheme.accent
+        GeometryReader { g in
+            let len = vertical ? g.size.height : g.size.width
+            ZStack(alignment: vertical ? .top : .leading) {
+                Capsule().fill(Color.white.opacity(0.14))
+                Capsule().fill(color)
+                    .frame(width: vertical ? thickness : len * p, height: vertical ? len * p : thickness)
+                    .animation(.linear(duration: 1), value: p)
+                ForEach(ticks, id: \.self) { m in
+                    Rectangle().fill(Color.white.opacity(0.55))
+                        .frame(width: vertical ? thickness + 6 : 1, height: vertical ? 1 : thickness + 6)
+                        .offset(x: vertical ? 0 : len * CGFloat(m) / CGFloat(total) - 0.5, y: vertical ? len * CGFloat(m) / CGFloat(total) - 0.5 : 0)
+                }
             }
+            .frame(width: g.size.width, height: g.size.height, alignment: vertical ? .top : .leading)
         }
+        .frame(width: vertical ? thickness : nil, height: vertical ? nil : thickness)
+        .shadow(color: color.opacity(pulse ? (on ? 0.9 : 0.15) : 0), radius: pulse ? 6 : 0)
+        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = true } }
     }
 }
 
@@ -273,15 +285,12 @@ struct RunningView: View {
     var body: some View {
         let t = timerManager
         VStack(spacing: 12) {
-            Text(t.taskName).font(.system(size: 19, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-
-            ZStack {
-                RingView(progress: t.progress, size: 124, line: 9)
-                VStack(spacing: 0) {
-                    Text(t.formattedRemaining).font(.system(size: 26, weight: .bold).monospacedDigit())
-                    Text("left").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-                }
+            VStack(spacing: 0) {
+                Text(t.formattedRemaining).font(.system(size: 44, weight: .bold).monospacedDigit())
+                Text("left").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
             }
+            TimeBar(timer: t, thickness: 16, pulse: t.secondsUntilCheckIn <= 10)
+            Text(t.taskName).font(.system(size: 19, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
 
             HStack(spacing: 8) {
                 Image(systemName: "bell").font(.system(size: 12)).foregroundStyle(NotchTheme.accent)
@@ -468,7 +477,7 @@ struct TodayView: View {
                 Tile(value: "\(t.doneCount)", label: "Done", color: NotchTheme.accent)
                 Tile(value: t.focusedSeconds < 60 ? "0m" : fmt(t.focusedSeconds / 60), label: "Focused", color: .white)
                 Tile(value: over.map { String(format: "%.1f×", $0) } ?? "–", label: "Over estimate",
-                     color: (over ?? 0) > 1 ? Color(red: 1, green: 0.70, blue: 0.48) : .white)
+                     color: (over ?? 0) > 1 ? NotchTheme.warn : .white)
                 Tile(value: "\(t.notDoneCount)", label: "Not done", color: .white)
             }
             Spacer(minLength: 0)
@@ -490,6 +499,40 @@ struct TodayView: View {
     }
 }
 
+// MARK: - Settings (the menu bar icon can hide behind the camera notch)
+
+struct SettingsView: View {
+    let sync: SyncClient
+    @Bindable var controller: NotchController
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            caption("Settings")
+            Text("Sync: \(sync.status)").font(.system(size: 12)).foregroundStyle(NotchTheme.dim).lineLimit(2)
+            HStack(spacing: 8) {
+                Action(title: "Sync now") { Task { await sync.syncNow() } }
+                Action(title: "Set sync token") { if SyncTokenPrompt.show() { Task { await sync.syncNow() } } }
+            }
+            Toggle("Launch at login", isOn: Binding(
+                get: { launchAtLogin },
+                set: { on in
+                    if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+                    launchAtLogin = SMAppService.mainApp.status == .enabled
+                }
+            ))
+            Toggle("Notch on left edge", isOn: Binding(
+                get: { controller.edge == .left },
+                set: { controller.edge = $0 ? .left : .right }
+            ))
+            Spacer(minLength: 0)
+            Action(title: "Quit") { NSApplication.shared.terminate(nil) }
+        }
+        .toggleStyle(.checkbox).font(.system(size: 13))
+        .padding(16)
+    }
+}
+
 // MARK: - Check-in bubble
 
 struct CheckInBubble: View {
@@ -498,12 +541,13 @@ struct CheckInBubble: View {
     var body: some View {
         let t = timerManager
         HStack(alignment: .top, spacing: 12) {
-            RingView(progress: t.progress, size: 40, line: 5, pulse: true).padding(.top, 4)
             VStack(alignment: .leading, spacing: 8) {
-                caption("Check-in")
+                caption("Check-in · every \(t.checkInMinutesRunning)m")
                 Text("Still on \(t.taskName)?").font(.system(size: 16, weight: .semibold)).lineLimit(2)
-                Text("\(t.formattedRemaining) left · next in \(t.checkInMinutesRunning)m")
-                    .font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
+                HStack(spacing: 8) {
+                    TimeBar(timer: t, thickness: 6, pulse: true)
+                    Text("\(t.formattedRemaining) left").font(.system(size: 11).monospacedDigit()).foregroundStyle(NotchTheme.dim)
+                }
                 HStack(spacing: 8) {
                     Action(title: "Yes, keep going", primary: true) { t.dismissCheckIn() }.frame(maxWidth: .infinity)
                     Action(title: "Switch task") { t.cancel() }
