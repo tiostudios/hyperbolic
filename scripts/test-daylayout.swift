@@ -33,6 +33,12 @@ import Foundation
         // Drop rules: snap to 5 min, never onto another pin.
         assert(DayLayout.snap(at(13, 15, 2)) == at(13, 15) && DayLayout.snap(at(13, 15, 3)) == at(13, 15, 5), "snap rounds")
         assert(DayLayout.snap(at(13, 15, 1), up: true) == at(13, 15, 5) && DayLayout.snap(at(13, 15), up: true) == at(13, 15), "snap up")
+        // Resize: pixels to minutes (60pt/h = 1pt/min), 5 min steps, min 5 (or the caller's floor).
+        assert(DayLayout.resizedMinutes(30, dy: 30, pointsPerHour: 60) == 60, "30pt at 60pt/h = 30 min")
+        assert(DayLayout.resizedMinutes(30, dy: 1.4, pointsPerHour: 60) == 30 && DayLayout.resizedMinutes(30, dy: 3, pointsPerHour: 60) == 35, "snaps to 5")
+        assert(DayLayout.resizedMinutes(30, dy: -500, pointsPerHour: 60) == 5, "min 5")
+        assert(DayLayout.resizedMinutes(30, dy: -500, pointsPerHour: 60, min: 12) == 12, "running floor")
+        assert(DayLayout.resizedMinutes(60, dy: 20, pointsPerHour: 40) == 90, "scale: 20pt at 40pt/h = 30 min")
         let pins = p.filter { $0.id == "p" }
         assert(DayLayout.hitsPin(start: at(13, 15, 15), minutes: 30, except: "a", pins: pins), "overlaps the pin")
         assert(!DayLayout.hitsPin(start: at(13, 16), minutes: 30, except: "a", pins: pins), "right after the pin is free")

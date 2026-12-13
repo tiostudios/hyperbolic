@@ -19,6 +19,8 @@ struct QueueTask: Identifiable, Codable {
     var taskId: String?
     /// Pinned time on the day timeline; nil flows into the first free gap.
     var plannedStart: Date?
+    /// One-line note, stored in the row's comments.
+    var note = ""
 
     init(id: UUID = UUID(), name: String, minutes: Int = 30, taskId: String? = nil, plannedStart: Date? = nil) {
         self.id = id
@@ -273,6 +275,15 @@ final class IntervalTimerManager {
         showRunning()
     }
 
+    /// Drag the running block's bottom border: new timebox length, never shorter than now + 1 min. Persists like +30.
+    func resizeRun(minutes: Int) {
+        guard phase == .running, let id = activeTaskId else { return }
+        estimatedTotalSeconds = max(minutes * 60, (elapsed() + 60 + 59) / 60 * 60)
+        do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Resize save failed: \(error)") }
+        blockStart = Date()
+        showRunning()
+    }
+
     /// Stop: the task is over for the day; it stays on the timeline as a not-done block at its real time.
     func cancel() {
         let secs = elapsed()
@@ -369,6 +380,18 @@ final class IntervalTimerManager {
         }
     }
 
+    /// Edits a queued task (double-click editor, bottom-border resize). A task whose row is still being created is skipped.
+    func editQueued(_ id: UUID, name raw: String, minutes: Int, note: String) {
+        let name = raw.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, let i = queue.firstIndex(where: { $0.id == id }), let taskId = queue[i].taskId else { return }
+        do {
+            try TaskStore.updateQueued(taskId: taskId, title: name, estimatedMinutes: minutes, comments: note)
+            queue[i].name = name; queue[i].minutes = minutes; queue[i].note = note
+        } catch {
+            print("Queue edit failed: \(error)")
+        }
+    }
+
     private func flash(_ text: String) {
         addedNote = text
         noteTimer?.invalidate()
@@ -404,11 +427,12 @@ final class IntervalTimerManager {
 
     /// The DB 'queued' rows are the source of truth (so a queue synced from another laptop shows up);
     /// keep rows still being created (no taskId yet) and skip the one that is running.
-    private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?)]) {
+    private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?, comments: String)]) {
         let existing = Dictionary(queue.compactMap { t in t.taskId.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         let fromDB = rows.filter { $0.id != activeTaskId }.map { r in
             var t = existing[r.id] ?? QueueTask(name: r.title, minutes: max(r.estimatedMinutes, 1), taskId: r.id)
             t.plannedStart = r.plannedStart  // a pin moved on another laptop shows up here
+            t.name = r.title; t.minutes = max(r.estimatedMinutes, 1); t.note = r.comments
             return t
         }
         queue = fromDB + queue.filter { $0.taskId == nil }

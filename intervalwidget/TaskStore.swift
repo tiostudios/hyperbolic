@@ -47,6 +47,12 @@ nonisolated enum TaskStore {
         try write("UPDATE tasks SET planned_start=?, updated_at=?, dirty=1 WHERE id=?", [plannedStart.map(isoMs), stamp(), taskId])
     }
 
+    /// Edit or resize a queued task (title, length, note).
+    static func updateQueued(taskId: String, title: String, estimatedMinutes: Int, comments: String) throws {
+        try write("UPDATE tasks SET title=?, estimated_minutes=?, comments=?, updated_at=?, dirty=1 WHERE id=?",
+                  [title, estimatedMinutes, comments, stamp(), taskId])
+    }
+
     static func updateEntry(taskId: String, actualSeconds: Int, finished: Bool, comments: String) async throws {
         try write("UPDATE tasks SET actual_seconds=?, status=?, comments=?, finished_at=?, updated_at=?, dirty=1 WHERE id=?",
                  [actualSeconds, finished ? "done" : "not_done", comments, iso(Date()), stamp(), taskId])
@@ -113,9 +119,9 @@ nonisolated enum TaskStore {
     }
 
     /// Queued rows (the queue lives in these; synced from other laptops too).
-    static func fetchQueued() async throws -> [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?)] {
-        try query("SELECT id,title,estimated_minutes,planned_start FROM tasks WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at",
-                  []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), text(s, 3).flatMap(dateMs)) }
+    static func fetchQueued() async throws -> [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?, comments: String)] {
+        try query("SELECT id,title,estimated_minutes,planned_start,comments FROM tasks WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at",
+                  []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), text(s, 3).flatMap(dateMs), text(s, 4) ?? "") }
     }
 
     /// Rows still marked running, newest start first (ties by id so every laptop picks the same winner).

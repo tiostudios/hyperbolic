@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Queue tab: the day as one vertical timeline (no scrolling; the hour scale fits the fixed panel).
-/// Click an empty future spot to add a task there; drag a queued block to pin it to a time.
+/// Click an empty future spot to add a task there; drag a queued block to pin it to a time, drag its bottom border to resize,
+/// double-click to edit, the play button to start.
 struct DayTimelineView: View {
     @Bindable var timerManager: IntervalTimerManager
 
@@ -20,6 +21,10 @@ private func gutter(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
+private func span(_ s: TimeInterval) -> String {
+    let m = max(Int((s / 60).rounded()), 0)
+    return m % 60 == 0 ? "\(m / 60)h" : m < 60 ? "\(m)m" : "\(m / 60)h \(m % 60)m"
+}
 private func band(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return c.minute == 0 ? String(format: "%02d", c.hour ?? 0) : String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
@@ -32,6 +37,12 @@ private struct DayPlan: View {
     /// The block being dragged and where it would land.
     @State private var moving: (id: String, start: Date)?
     @State private var dragTop: Double?
+    /// Bottom-border resize: the live length, and where it began (minutes, points per hour).
+    @State private var resizing: (id: String, minutes: Int)?
+    @State private var resizeBase: (minutes: Int, pph: Double)?
+    /// Id of the queued block open in the editor (nil = adding at `draft`).
+    @State private var editing: String?
+    @State private var draftNote = ""
     /// Inline add: the clicked time, title and length.
     @State private var draft: Date?
     @State private var draftTitle = ""
@@ -50,10 +61,11 @@ private struct DayPlan: View {
                             kind: e.finished ? .done : .notDone)
         }
         if let r = t.runWindow, let id = t.activeTaskId {
-            out.append(DayBlock(id: id, title: t.taskName, start: r.start, end: r.end, kind: .running))
+            let end = resizing?.id == id ? r.start.addingTimeInterval(TimeInterval((resizing?.minutes ?? 0) * 60)) : r.end
+            out.append(DayBlock(id: id, title: t.taskName, start: r.start, end: end, kind: .running))
         }
         let q = t.queue.map { q in
-            (q.id.uuidString, q.name, q.minutes, q.id.uuidString == moving?.id ? moving?.start : q.plannedStart)
+            (q.id.uuidString, q.name, q.id.uuidString == resizing?.id ? resizing?.minutes ?? q.minutes : q.minutes, q.id.uuidString == moving?.id ? moving?.start : q.plannedStart)
         }
         return out + DayLayout.planned(q, from: anchor)
     }
@@ -69,19 +81,51 @@ private struct DayPlan: View {
     }
 
     private func saveDraft(at d: Date) {
-        timerManager.addToQueue(name: draftTitle, minutes: draftMinutes, plannedStart: d)
-        draft = nil
+        if let id = editing, let q = queued(id) {
+            timerManager.editQueued(q.id, name: draftTitle, minutes: draftMinutes, note: draftNote)
+        } else if editing == nil {
+            timerManager.addToQueue(name: draftTitle, minutes: draftMinutes, plannedStart: d)
+        }
+        draft = nil; editing = nil
+    }
+
+    private func edit(_ b: DayBlock) {
+        guard let q = queued(b.id) else { return }
+        draftTitle = q.name; draftMinutes = q.minutes; draftNote = q.note
+        editing = b.id; draft = b.start; draftFocused = true
+    }
+
+    /// Bottom-border drag on a queued or running block: live length while dragging, saved on release.
+    private func resize(_ b: DayBlock, dy: Double, ended: Bool, pph: Double) {
+        let base = resizeBase ?? (Int((b.end.timeIntervalSince(b.start) / 60).rounded()), pph)
+        resizeBase = base
+        let floor = b.kind == .running ? Int(ceil((now.timeIntervalSince(b.start) + 60) / 60)) : 5
+        let m = DayLayout.resizedMinutes(base.minutes, dy: dy, pointsPerHour: base.pph, min: floor)
+        guard ended else { resizing = (b.id, m); return }
+        resizing = nil; resizeBase = nil
+        guard m != base.minutes else { return }
+        if b.kind == .running { timerManager.resizeRun(minutes: m) }
+        else if let q = queued(b.id) { timerManager.editQueued(q.id, name: q.name, minutes: m, note: q.note) }
     }
 
     var body: some View {
         let all = blocks(moving: moving)
         let planEnd = all.filter { $0.kind == .running || $0.kind == .queued }.map(\.end).max()
-        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94)
+        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)  // minus the header
         let earliest = DayLayout.snap(anchor, up: true)
+        let nextUp = all.filter { $0.kind == .queued }.map(\.id).first
         VStack(alignment: .leading, spacing: 8) {
-            Text(planEnd.map { "Plan ends \(clock($0))" } ?? "Nothing planned · click the timeline to add a task")
-                .font(.system(size: 11))
-                .foregroundStyle(planEnd.map { DayLayout.endsPastMidnight(planEnd: $0, now: now) } == true ? NotchTheme.warn : NotchTheme.dim)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Today's plan").font(.system(size: 20, weight: .bold))
+                    Spacer()
+                    Text("Drag to reorder").font(.system(size: 11)).foregroundStyle(Color(white: 0.45))
+                }
+                Text(planEnd.map { "Plan ends \(clock($0)) · \(all.filter { $0.kind == .queued }.count) queued · \(span($0.timeIntervalSince(now)))" }
+                     ?? "Nothing planned · click the timeline to add a task")
+                    .font(.system(size: 11))
+                    .foregroundStyle(planEnd.map { DayLayout.endsPastMidnight(planEnd: $0, now: now) } == true ? NotchTheme.warn : NotchTheme.dim)
+            }
             GeometryReader { geo in
                 let w = geo.size.width - Self.left
                 ZStack(alignment: .topLeading) {
@@ -91,7 +135,7 @@ private struct DayPlan: View {
                         .onTapGesture(coordinateSpace: .local) { p in
                             let d = lay.date(p.y)
                             guard d >= now else { draft = nil; return }
-                            draftTitle = ""; draft = max(DayLayout.snap(d), earliest); draftFocused = true
+                            draftTitle = ""; editing = nil; draft = max(DayLayout.snap(d), earliest); draftFocused = true
                         }
                     Group {
                         ForEach(lay.labels, id: \.time) { l in
@@ -116,10 +160,15 @@ private struct DayPlan: View {
                     ForEach(all.filter { $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
                         let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
                         let isMoving = moving?.id == b.id
-                        BlockView(block: b, now: now, height: max(y1 - y0 - 1, 3), width: w) {
+                        BlockView(block: b, now: now, height: max(y1 - y0 - 1, 3), width: w,
+                                  canStart: timerManager.phase == .idle, isNext: b.id == nextUp, resizing: resizing?.id == b.id) {
                             if let q = queued(b.id) { timerManager.startQueued(q) }
                         } remove: {
                             if let q = queued(b.id) { timerManager.removeFromQueue(id: q.id) }
+                        } edit: {
+                            edit(b)
+                        } resize: { dy, ended in
+                            resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour)
                         }
                         .opacity(isMoving && moving.map(dropAllowed) == false ? 0.45 : 1)
                         .zIndex(isMoving ? 1 : 0)
@@ -141,7 +190,7 @@ private struct DayPlan: View {
                         .frame(width: 40, height: 16).background(NotchTheme.accent, in: Capsule())
                         .offset(y: lay.y(now) - 8).allowsHitTesting(false)
                     if let d = draft {
-                        editor(at: d).frame(width: w).offset(x: Self.left, y: min(lay.y(d), max(lay.height - 76, 0))).zIndex(2)
+                        editor(at: d).frame(width: w).offset(x: Self.left, y: min(lay.y(d), max(lay.height - (editing == nil ? 76 : 112), 0))).zIndex(2)
                     }
                 }
                 .coordinateSpace(.named("day"))
@@ -152,13 +201,18 @@ private struct DayPlan: View {
 
     private func editor(at d: Date) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Task at \(clock(d)), press Enter", text: $draftTitle).field()
+            TextField(editing == nil ? "Task at \(clock(d)), press Enter" : "Title, Enter saves, Esc cancels", text: $draftTitle).field()
                 .focused($draftFocused)
                 .onAppear { draftFocused = true }
                 .onSubmit { saveDraft(at: d) }
-                .onKeyPress(.escape) { draft = nil; return .handled }
+                .onKeyPress(.escape) { draft = nil; editing = nil; return .handled }
+            if editing != nil {
+                TextField("Note", text: $draftNote).field()
+                    .onSubmit { saveDraft(at: d) }
+                    .onKeyPress(.escape) { draft = nil; editing = nil; return .handled }
+            }
             HStack(spacing: 4) {
-                ForEach(IntervalTimerManager.durations, id: \.self) { m in
+                ForEach(IntervalTimerManager.durations + (IntervalTimerManager.durations.contains(draftMinutes) ? [] : [draftMinutes]), id: \.self) { m in
                     Button { draftMinutes = m; draftFocused = true } label: {
                         Text("\(m)m").font(.system(size: 11, weight: .semibold)).frame(width: 40, height: 22)
                             .foregroundStyle(m == draftMinutes ? Color(red: 0.02, green: 0.08, blue: 0.05) : Color(white: 0.8))
@@ -178,8 +232,17 @@ private struct BlockView: View {
     let now: Date
     let height: Double
     let width: Double
+    let canStart: Bool
+    let isNext: Bool
+    let resizing: Bool
     let start: () -> Void
     let remove: () -> Void
+    let edit: () -> Void
+    /// Bottom-border drag: vertical translation in the day's space, and whether it ended.
+    let resize: (Double, Bool) -> Void
+    @State private var hovering = false
+
+    private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
 
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
     private var fits: Bool { height >= 15 }
@@ -203,12 +266,22 @@ private struct BlockView: View {
             }
             .frame(width: fits ? width : 26, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .bottom) {
+                if block.kind == .queued || block.kind == .running {
+                    Color.clear.frame(height: 6).contentShape(Rectangle())
+                        .pointerStyle(.rowResize)
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("day"))
+                            .onChanged { resize($0.translation.height, false) }
+                            .onEnded { resize($0.translation.height, true) })
+                }
+            }
             if !fits { Text(block.title).font(.system(size: 10)).foregroundStyle(ink).lineLimit(1).fixedSize() }
         }
         .contentShape(Rectangle())
-        .onTapGesture { if block.kind == .queued { start() } }
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { if block.kind == .queued { edit() } }
         .contextMenu { if block.kind == .queued { Button("Delete", role: .destructive, action: remove) } }
-        .accessibilityLabel(block.kind == .queued ? "Start \(block.title) now, drag to move" : block.title)
+        .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.title)
     }
 
     @ViewBuilder private var shape: some View {
@@ -233,17 +306,24 @@ private struct BlockView: View {
                 Text(block.title).font(.system(size: 11, weight: .bold)).lineLimit(1)
                 Text("· \(left)").font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
             }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
-        case .queued where tall:
-            VStack(alignment: .leading, spacing: 0) {
-                Text(block.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text(range).font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
-            }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
+        case .queued:
+            HStack(spacing: 6) {
+                Text(block.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                if canStart && (hovering || isNext) {
+                    Button(action: start) { Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14) }
+                        .buttonStyle(.plain).foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
+                        .background(NotchTheme.accent, in: Capsule()).help("Start now").accessibilityLabel("Start \(block.title) now")
+                }
+                Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
+                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
+                Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45))
+            }.foregroundStyle(ink)
         default:
             HStack(spacing: 5) {
                 if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
                 Text(block.title).font(.system(size: 11)).lineLimit(1)
                 Spacer(minLength: 4)
-                if block.kind == .queued { Text(clock(block.start)).font(.system(size: 10)).foregroundStyle(NotchTheme.dim) }
             }.foregroundStyle(ink)
         }
     }

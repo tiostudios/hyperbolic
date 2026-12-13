@@ -79,6 +79,11 @@ enum DayLayout {
         return Date(timeIntervalSinceReferenceDate: (up ? n.rounded(.up) : n.rounded()) * 300)
     }
 
+    /// Bottom-border drag: a block of `minutes` dragged `dy` points (at `pointsPerHour`) snaps to 5 min, never below `min`.
+    static func resizedMinutes(_ minutes: Int, dy: Double, pointsPerHour: Double, min floor: Int = 5) -> Int {
+        max(Int(((Double(minutes) + dy / pointsPerHour * 60) / 5).rounded()) * 5, floor)
+    }
+
     /// A drop may not land on another pinned task (unpinned ones just move out of the way).
     static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
         let end = start.addingTimeInterval(TimeInterval(minutes * 60))
