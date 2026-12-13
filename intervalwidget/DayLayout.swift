@@ -73,6 +73,19 @@ enum DayLayout {
         return (pins + flow).sorted { $0.start < $1.start }
     }
 
+    /// Extension cascade: walk `blocks` in time order (running block first, unpinned ones at their flowed start); a pinned
+    /// block that starts before the previous block ends moves to that end (snapped up to 5 min), and so on down the day.
+    /// Returns only the pins that moved. Pins never move earlier, so shrinking leaves them where they are.
+    static func pushedPins(_ blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)]) -> [String: Date] {
+        var moved: [String: Date] = [:], prevEnd = Date.distantPast
+        for b in blocks {
+            var s = b.start
+            if b.pinned { if s < prevEnd { s = snap(prevEnd, up: true); moved[b.id] = s } } else { s = max(s, prevEnd) }
+            prevEnd = s.addingTimeInterval(TimeInterval(b.minutes * 60))
+        }
+        return moved
+    }
+
     /// Five-minute grid (local time zones are whole multiples of 5 min, so this matches the wall clock).
     static func snap(_ d: Date, up: Bool = false) -> Date {
         let n = d.timeIntervalSinceReferenceDate / 300

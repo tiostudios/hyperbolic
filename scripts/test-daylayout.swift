@@ -44,6 +44,16 @@ import Foundation
         assert(!DayLayout.hitsPin(start: at(13, 16), minutes: 30, except: "a", pins: pins), "right after the pin is free")
         assert(!DayLayout.hitsPin(start: at(13, 15, 30), minutes: 30, except: "p", pins: pins), "a pin never hits itself")
 
+        // Extension cascade: only pins that now overlap move, to the previous end snapped up to 5 min; shrinking leaves pins.
+        func pb(_ id: String, _ s: Date, _ m: Int, _ pin: Bool = true) -> (id: String, start: Date, minutes: Int, pinned: Bool) { (id, s, m, pin) }
+        let run = pb("r", at(13, 14), 60, false)
+        assert(DayLayout.pushedPins([run, pb("a", at(13, 15), 30)]).isEmpty, "room: no move")
+        assert(DayLayout.pushedPins([pb("r", at(13, 14), 97, false), pb("a", at(13, 15), 30)]) == ["a": at(13, 15, 40)], "extend pushes one pin, snapped up")
+        let two = DayLayout.pushedPins([pb("r", at(13, 14), 90, false), pb("a", at(13, 15), 60), pb("b", at(13, 16), 30), pb("c", at(13, 18), 30)])
+        assert(two == ["a": at(13, 15, 30), "b": at(13, 16, 30)], "cascade through two pins, third has room: \(two)")
+        assert(DayLayout.pushedPins([pb("r", at(13, 14), 30, false), pb("a", at(13, 15), 30)]).isEmpty, "shrink leaves pins")
+        assert(DayLayout.pushedPins([pb("r", at(13, 14), 60, false), pb("u", at(13, 15), 60, false), pb("a", at(13, 15, 30), 30)]) == ["a": at(13, 16)], "unpinned flow pushes pin")
+
         // Late night: sleep collapses around the task, like the design (23:00 to 08:00).
         let n = DayLayout.layout(now: at(14, 1, 10), blocks: [block(at(14, 0, 40), at(14, 1, 40)), block(at(14, 1, 40), at(14, 2, 10))], availableHeight: 400, cal: cal)
         assert(n.windowStart == at(13, 23) && n.windowEnd == at(14, 8), "night window")

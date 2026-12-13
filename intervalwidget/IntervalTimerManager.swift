@@ -273,11 +273,14 @@ final class IntervalTimerManager {
         }
         blockStart = Date()
         showRunning()
+        pushPins()
     }
 
     /// Drag the running block's bottom border: new timebox length, never shorter than now + 1 min. Persists like +30.
     func resizeRun(minutes: Int) {
         guard phase == .running, let id = activeTaskId else { return }
+        let before = estimatedTotalSeconds
+        defer { if estimatedTotalSeconds > before { pushPins() } }
         estimatedTotalSeconds = max(minutes * 60, (elapsed() + 60 + 59) / 60 * 60)
         do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Resize save failed: \(error)") }
         blockStart = Date()
@@ -386,10 +389,26 @@ final class IntervalTimerManager {
         guard !name.isEmpty, let i = queue.firstIndex(where: { $0.id == id }), let taskId = queue[i].taskId else { return }
         do {
             try TaskStore.updateQueued(taskId: taskId, title: name, estimatedMinutes: minutes, comments: note)
+            let grew = minutes > queue[i].minutes
             queue[i].name = name; queue[i].minutes = minutes; queue[i].note = note
+            if grew { pushPins() }
         } catch {
             print("Queue edit failed: \(error)")
         }
+    }
+
+    /// "If a task gets extended, everything else is pushed down": after an extension, pinned queued tasks that now
+    /// overlap the block before them move to its end. Each move is a normal pin write (syncs).
+    private func pushPins() {
+        let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
+        let byId = Dictionary(queue.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
+        var blocks: [(id: String, start: Date, minutes: Int, pinned: Bool)] = []
+        if let r = runWindow { blocks.append(("", r.start, Int((r.end.timeIntervalSince(r.start) / 60).rounded()), false)) }
+        for b in DayLayout.planned(q, from: max(runWindow?.end ?? Date(), Date())) {
+            let t = byId[b.id]
+            blocks.append((b.id, t?.plannedStart ?? b.start, t?.minutes ?? 0, t?.plannedStart != nil))
+        }
+        for (id, start) in DayLayout.pushedPins(blocks) { if let u = UUID(uuidString: id) { plan(u, at: start) } }
     }
 
     private func flash(_ text: String) {

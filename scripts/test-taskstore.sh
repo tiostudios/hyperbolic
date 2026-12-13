@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift intervalwidget/IntervalTimerManager.swift "$out/src/"
+mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift intervalwidget/IntervalTimerManager.swift intervalwidget/DayLayout.swift "$out/src/"
 swiftc -parse-as-library -Onone -module-name intervalwidget -default-isolation MainActor \
   -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances \
   "$out/src"/*.swift -o "$out/t" 2>&1
