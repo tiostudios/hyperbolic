@@ -15,13 +15,13 @@ struct QueueTask: Identifiable, Codable {
     let id: UUID
     var name: String
     var estimateIntervals: Int
-    var notionPageId: String?
+    var taskId: String?
 
-    init(id: UUID = UUID(), name: String, estimateIntervals: Int = 1, notionPageId: String? = nil) {
+    init(id: UUID = UUID(), name: String, estimateIntervals: Int = 1, taskId: String? = nil) {
         self.id = id
         self.name = name
         self.estimateIntervals = estimateIntervals
-        self.notionPageId = notionPageId
+        self.taskId = taskId
     }
 }
 
@@ -53,8 +53,8 @@ final class IntervalTimerManager {
     var newQueueName: String = ""
     var newQueueEstimate: Int = 1
 
-    // Completed today (from Notion)
-    var completedToday: [NotionService.HistoryEntry] = []
+    // Completed today (from local store)
+    var completedToday: [HistoryEntry] = []
     var isLoadingCompleted: Bool = false
 
     // Running state
@@ -65,8 +65,8 @@ final class IntervalTimerManager {
     var intervalsCompleted: Int = 0
     var totalIntervals: Int = 1
 
-    // Notion page ID for the active task (created on start, updated on review)
-    var activeNotionPageId: String? = nil
+    // task ID for the active task (created on start, updated on review)
+    var activeTaskId: String? = nil
     // Tracks current session to detect races between async create and cancel/done
     private var currentSessionId: UUID? = nil
 
@@ -111,9 +111,9 @@ final class IntervalTimerManager {
     // MARK: - Stats
 
     // Entries that went through review (finished or partial)
-    var reviewedToday: [NotionService.HistoryEntry] { completedToday.filter { !$0.isPaused } }
+    var reviewedToday: [HistoryEntry] { completedToday.filter { !$0.isPaused } }
     // Entries that were paused mid-session (shown in queue for resuming)
-    var pausedToday: [NotionService.HistoryEntry] { completedToday.filter { $0.isPaused } }
+    var pausedToday: [HistoryEntry] { completedToday.filter { $0.isPaused } }
 
     var totalSecondsWorked: Int { reviewedToday.reduce(0) { $0 + $1.actualSeconds } }
     var finishedCount: Int { reviewedToday.filter(\.finished).count }
@@ -137,7 +137,7 @@ final class IntervalTimerManager {
         self.reviewComment = ""
         self.reviewDidFinish = true
         self.saveError = nil
-        self.activeNotionPageId = nil
+        self.activeTaskId = nil
 
         startedAt = Date()
         actualSecondsWorked = 0
@@ -152,34 +152,34 @@ final class IntervalTimerManager {
             self?.onIntervalEnd()
         }
 
-        // Notion sync — reuse page if loaded from queue, otherwise create new
+        // Local store — reuse row if loaded from queue, otherwise create new
         let name = taskName.isEmpty ? "Untitled" : taskName
         let estMin = totalMinutes
         let sid = UUID()
         currentSessionId = sid
-        let existingPageId = activeNotionPageId
+        let existingPageId = activeTaskId
 
         Task {
             do {
                 if let pageId = existingPageId {
-                    // Queue task — mark as started in Notion
-                    try await NotionService.markStarted(pageId: pageId)
-                    // activeNotionPageId is already set
+                    // Queue task — mark as started in local store
+                    try await TaskStore.markStarted(taskId: pageId)
+                    // activeTaskId is already set
                 } else {
-                    // New task — create Notion row
-                    let pageId = try await NotionService.createEntry(
+                    // New task — create local store row
+                    let pageId = try await TaskStore.createEntry(
                         task: name, estimatedMinutes: estMin
                     )
                     await MainActor.run {
                         if self.currentSessionId == sid {
-                            self.activeNotionPageId = pageId
+                            self.activeTaskId = pageId
                         } else {
-                            Task { try? await NotionService.archiveEntry(pageId: pageId) }
+                            Task { try? await TaskStore.archiveEntry(taskId: pageId) }
                         }
                     }
                 }
             } catch {
-                print("Notion sync failed: \(error)")
+                print("Task store sync failed: \(error)")
             }
         }
     }
@@ -190,7 +190,7 @@ final class IntervalTimerManager {
         taskName = task.name
         intervalCount = task.estimateIntervals
         loadedFromQueue = true
-        activeNotionPageId = task.notionPageId  // reuse the Notion page
+        activeTaskId = task.taskId  // reuse the local store row
         queue.removeAll { $0.id == task.id }
     }
 
@@ -206,10 +206,10 @@ final class IntervalTimerManager {
         let elapsed = startedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         currentSessionId = nil   // invalidate — orphan create will self-archive
         stopTimers()
-        let pageId = activeNotionPageId
+        let pageId = activeTaskId
         startedAt = nil
         actualSecondsWorked = 0
-        activeNotionPageId = nil
+        activeTaskId = nil
         phase = .idle
 
         guard elapsed > 0 else { refreshCompleted(); return }
@@ -221,18 +221,18 @@ final class IntervalTimerManager {
                 // Poll for up to 5 seconds in case create is still in-flight
                 for _ in 0..<10 {
                     try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s
-                    resolvedId = await MainActor.run { self.activeNotionPageId }
+                    resolvedId = await MainActor.run { self.activeTaskId }
                     if resolvedId != nil { break }
                 }
             }
             if let id = resolvedId, currentSessionId == nil {
                 // Session is confirmed ended — mark as cancelled
-                try? await NotionService.pauseEntry(
-                    pageId: id,
+                try? await TaskStore.pauseEntry(
+                    taskId: id,
                     actualSeconds: elapsed
                 )
                 // Clear the lingering ID set by the late create task
-                await MainActor.run { self.activeNotionPageId = nil }
+                await MainActor.run { self.activeTaskId = nil }
             }
             await MainActor.run { self.refreshCompleted() }
         }
@@ -282,20 +282,20 @@ final class IntervalTimerManager {
 
     // MARK: - Restart partial task from history
 
-    func restartPartial(_ entry: NotionService.HistoryEntry) {
+    func restartPartial(_ entry: HistoryEntry) {
         taskName = entry.task
         // Set intervals based on remaining minutes and current interval duration
         let remaining = entry.remainingMinutes
         intervalCount = max(Int(ceil(Double(remaining) / Double(intervalDurationMinutes))), 1)
     }
 
-    // MARK: - Review (updates existing Notion row)
+    // MARK: - Review (updates existing local store row)
 
     func submitReview() {
         isSaving = true
         saveError = nil
 
-        let pageId = activeNotionPageId
+        let pageId = activeTaskId
         let finished = reviewDidFinish
         let comments = reviewComment
         let actualSecs = actualSecondsWorked
@@ -303,8 +303,8 @@ final class IntervalTimerManager {
         Task {
             do {
                 if let pageId {
-                    try await NotionService.updateEntry(
-                        pageId: pageId,
+                    try await TaskStore.updateEntry(
+                        taskId: pageId,
                         actualSeconds: actualSecs,
                         finished: finished,
                         comments: comments
@@ -337,7 +337,7 @@ final class IntervalTimerManager {
         intervalCount = 1
         loadedFromQueue = false
         currentSessionId = nil
-        activeNotionPageId = nil
+        activeTaskId = nil
         startedAt = nil
         actualSecondsWorked = 0
         phase = .idle
@@ -356,44 +356,44 @@ final class IntervalTimerManager {
         newQueueName = ""
         newQueueEstimate = 1
 
-        // Sync to Notion immediately
+        // Sync to local store immediately
         Task {
             do {
-                let pageId = try await NotionService.createEntry(
+                let pageId = try await TaskStore.createEntry(
                     task: name, estimatedMinutes: estMin, isQueued: true
                 )
                 await MainActor.run {
                     if let idx = self.queue.firstIndex(where: { $0.id == taskId }) {
-                        self.queue[idx].notionPageId = pageId
+                        self.queue[idx].taskId = pageId
                     }
                 }
             } catch {
-                print("Notion queue sync failed: \(error)")
+                print("Task store queue sync failed: \(error)")
             }
         }
     }
 
     func removeFromQueue(id: UUID) {
-        if let task = queue.first(where: { $0.id == id }), let pageId = task.notionPageId {
-            Task { try? await NotionService.archiveEntry(pageId: pageId) }
+        if let task = queue.first(where: { $0.id == id }), let pageId = task.taskId {
+            Task { try? await TaskStore.archiveEntry(taskId: pageId) }
         }
         queue.removeAll { $0.id == id }
     }
 
-    func deleteCompleted(entry: NotionService.HistoryEntry) {
+    func deleteCompleted(entry: HistoryEntry) {
         completedToday.removeAll { $0.id == entry.id }
         Task {
-            try? await NotionService.archiveEntry(pageId: entry.id)
+            try? await TaskStore.archiveEntry(taskId: entry.id)
         }
     }
 
-    // MARK: - Fetch completed today from Notion
+    // MARK: - Fetch completed today from local store
 
     func refreshCompleted() {
         isLoadingCompleted = true
         Task {
             do {
-                let entries = try await NotionService.fetchTodayEntries()
+                let entries = try await TaskStore.fetchTodayEntries()
                 await MainActor.run {
                     self.completedToday = entries
                     self.isLoadingCompleted = false
