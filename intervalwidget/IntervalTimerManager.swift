@@ -156,9 +156,14 @@ final class IntervalTimerManager {
         return out
     }
 
-    var formattedRemaining: String {
-        let s = totalSecondsRemaining
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+    var blockSecondsTotal: Double { blockSeconds }
+
+    var formattedBlock: String { Self.clock(Int(blockSeconds.rounded())) }
+
+    var formattedRemaining: String { Self.clock(totalSecondsRemaining) }
+
+    private static func clock(_ s: Int) -> String {
+        s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
 

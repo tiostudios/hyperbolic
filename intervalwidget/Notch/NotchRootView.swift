@@ -52,7 +52,7 @@ private struct PillReadout: View {
     var body: some View {
         if timer.phase == .running {
             VStack(spacing: 6) {
-                TimeBar(timer: timer, vertical: true, thickness: 7)
+                SegmentBar(timer: timer, vertical: true, thickness: 7, maxSegments: 12, gap: 2, checkInGap: 4)
                 Text(left)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))

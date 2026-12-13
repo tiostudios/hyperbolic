@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import CoreText
 import ServiceManagement
 
 @main
@@ -15,6 +16,10 @@ struct intervalwidgetApp: App {
     @State private var sync: SyncClient
 
     init() {
+        // The synchronized group copies Fonts/*.ttf into Resources; register it for this process only.
+        if let url = Bundle.main.url(forResource: "Doto", withExtension: "ttf") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
         let timer = IntervalTimerManager()
         _timerManager = State(initialValue: timer)
         let sync = SyncClient()
