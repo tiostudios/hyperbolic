@@ -26,8 +26,6 @@ struct HistoryEntry: Identifiable {
     var remainingMinutes: Int { max(estimatedMinutes - (actualSeconds / 60), 0) }
 }
 
-// shim: remove at merge
-enum NotionService { typealias HistoryEntry = intervalwidget.HistoryEntry }
 
 nonisolated enum TaskStore {
     /// Override before first use (tests only).

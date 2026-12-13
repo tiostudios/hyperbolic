@@ -642,7 +642,7 @@ struct QueueRow: View {
 // MARK: - Paused Row (shown in queue section — task was started then stopped)
 
 struct PausedRow: View {
-    let entry: NotionService.HistoryEntry
+    let entry: HistoryEntry
     let onResume: () -> Void
     let onDelete: () -> Void
     @State private var isExpanded: Bool = false
@@ -737,7 +737,7 @@ struct PausedRow: View {
 // MARK: - Completed Row
 
 struct CompletedRow: View {
-    let entry: NotionService.HistoryEntry
+    let entry: HistoryEntry
     let onRestart: () -> Void
     let onDelete: () -> Void
     @State private var isExpanded: Bool = false
