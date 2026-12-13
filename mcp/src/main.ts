@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+import { createServer as createHttp } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type Database from "better-sqlite3";
+import { createServer, openDb } from "./tools.js";
+
+export function startHttp(db: Database.Database, token: string | undefined, port: number) {
+  if (!token) throw new Error("INTERVAL_MCP_TOKEN is required for HTTP mode");
+  const want = Buffer.from(`Bearer ${token}`);
+  const srv = createHttp(async (req, res) => {
+    const got = Buffer.from(req.headers.authorization ?? "");
+    if (got.length !== want.length || !timingSafeEqual(got, want)) {
+      res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end("unauthorized");
+      return;
+    }
+    if (req.url?.split("?")[0] !== "/mcp") { res.writeHead(404).end(); return; }
+    // Stateless: a fresh server+transport per request, nothing to leak between callers.
+    const mcp: McpServer = createServer(db);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => { transport.close(); mcp.close(); });
+    try {
+      await mcp.connect(transport);
+      await transport.handleRequest(req, res);
+    } catch {
+      if (!res.headersSent) res.writeHead(500).end("internal error");
+    }
+  });
+  return new Promise<typeof srv>((ok, fail) => srv.once("error", fail).listen(port, "127.0.0.1", () => ok(srv)));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const db = openDb();
+  if (process.argv.includes("--http")) {
+    const port = Number(process.env.INTERVAL_MCP_PORT || 8765);
+    await startHttp(db, process.env.INTERVAL_MCP_TOKEN, port);
+    console.error(`interval-mcp listening on http://127.0.0.1:${port}/mcp`);
+  } else {
+    await createServer(db).connect(new StdioServerTransport());
+  }
+}

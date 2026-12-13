@@ -1,0 +1,25 @@
+{
+  "name": "interval-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only MCP server over the Interval Widget timeboxing database",
+  "bin": { "interval-mcp": "dist/src/main.js" },
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/src/main.js",
+    "start:http": "npm run build && node dist/src/main.js --http",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-sqlite3": "^13.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}
