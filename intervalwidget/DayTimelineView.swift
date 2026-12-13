@@ -255,7 +255,7 @@ private struct BlockView: View {
     private var ink: Color {
         switch block.kind {
         case .running: Color(red: 0.02, green: 0.08, blue: 0.05)
-        case .done: NotchTheme.accent.opacity(0.85)
+        case .done: Color(red: 0.02, green: 0.08, blue: 0.05) // done = same solid green as running (user)
         case .notDone: NotchTheme.warn.opacity(0.8)
         case .queued: Color(white: 0.93)
         }
@@ -291,7 +291,7 @@ private struct BlockView: View {
         let r = RoundedRectangle(cornerRadius: 6)
         switch block.kind {
         case .running: r.fill(NotchTheme.accent)
-        case .done: r.fill(NotchTheme.accent.opacity(0.16))
+        case .done: r.fill(NotchTheme.accent)
         case .notDone: r.stroke(NotchTheme.warn.opacity(0.55), lineWidth: 1)
         case .queued: r.fill(Color(white: 0.055)).overlay(r.stroke(Color(white: 0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
         }
