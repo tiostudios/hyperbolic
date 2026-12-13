@@ -12,11 +12,16 @@ import ServiceManagement
 struct intervalwidgetApp: App {
     @State private var timerManager: IntervalTimerManager
     @State private var notch: NotchController
+    @State private var sync: SyncClient
 
     init() {
         let timer = IntervalTimerManager()
         _timerManager = State(initialValue: timer)
         _notch = State(initialValue: NotchController(timer: timer))
+        let sync = SyncClient()
+        sync.onPulled = { [weak timer] in timer?.refreshCompleted() }
+        sync.start()
+        _sync = State(initialValue: sync)
     }
 
     var body: some Scene {
@@ -32,6 +37,10 @@ struct intervalwidgetApp: App {
                     if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
                 }
             ))
+            Divider()
+            Button("Sync: \(sync.status)") {}.disabled(true)
+            Button("Sync now") { Task { await sync.syncNow() } }
+            Button("Set sync token…") { if SyncTokenPrompt.show() { Task { await sync.syncNow() } } }
             Divider()
             Button("Quit") { NSApplication.shared.terminate(nil) }
         } label: {
