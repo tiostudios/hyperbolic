@@ -12,7 +12,11 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - Incident 2026-12-13: lead's app reinstalls killed a running task; app didn't restore it, user restarted → duplicate 'running' rows. Fix in feat/redesign (restore/orphan on launch). Rule: never restart the app while a task runs.
 
 ## In flight
-- Nothing. Next: user/Jeff click-through of the notch UI (hover, typing, launch at login).
+- Nothing. Session closed 2026-12-13 at 738eafa (main = origin/main = installed /Applications/Hyperbolic.app).
+
+## Next up (not started)
+- Jeff QA pass of the notch UI: day timeline (drag, resize bottom border, double-click edit, click-to-add 60 min, ▶︎ start), push-down cascade, plain bar + carved marks counted from the end, sounds settings, sync on a second laptop.
+- Known gaps: bar not full after relaunch/adopted run; manager-level restore untested in UI; old builds clear planned_start when editing a pinned task (keep all laptops on the latest build).
 
 ## Decisions
 - 2026-12-13 Local DB = raw SQLite (not SwiftData) so the MCP server can read it.
