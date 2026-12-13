@@ -1,5 +1,4 @@
 #!/bin/sh
-# Install/refresh the always-on LaunchAgent. Idempotent. `--dry-run` prints actions, changes nothing.
 set -eu
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
 run() { if [ "$DRY" = 1 ]; then echo "[dry-run] $*"; else "$@"; fi; }
@@ -23,7 +22,6 @@ fi
 
 if [ "$DRY" = 0 ]; then (cd "$MCP_DIR" && npm ci --silent && npm run build --silent); else echo "[dry-run] npm ci && npm run build in $MCP_DIR"; fi
 
-# '|' as sed delimiter; paths here never contain it.
 RENDERED=$(sed -e "s|__NODE__|$NODE|" -e "s|__MAIN__|$MCP_DIR/dist/src/main.js|" -e "s|__LOG__|$LOG|g" "$MCP_DIR/launchd/$LABEL.plist.template")
 if [ "$DRY" = 1 ]; then echo "[dry-run] would write $PLIST:"; echo "$RENDERED"; else
   mkdir -p "$HOME/Library/LaunchAgents"; printf '%s\n' "$RENDERED" > "$PLIST"; plutil -lint "$PLIST" >/dev/null

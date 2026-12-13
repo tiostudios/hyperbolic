@@ -1,10 +1,7 @@
-// Adapted from Codenotch (MIT, (c) 2026 Vinz), github.com/vinzdg/codenotch
 import SwiftUI
 
 enum NotchMotion {
-    /// Folding open and shut: damped just under the point where it would stop dead.
     static let unfold = Animation.spring(response: 0.62, dampingFraction: 0.72)
-    /// Contents arriving after the shape has started opening.
     static let contents = Animation.spring(response: 0.48, dampingFraction: 0.8)
     static let crossfade = Animation.easeInOut(duration: 0.16)
 
@@ -17,7 +14,6 @@ enum NotchMotion {
     }
 }
 
-/// pill: vertical bar + time left while a task runs; open: the full panel.
 enum NotchMode { case pill, open }
 
 enum NotchLayout {
@@ -30,7 +26,6 @@ enum NotchLayout {
         CGSize(width: c.width + 2 * side, height: c.height + 2 * (flare + 12))
     }
 
-    /// The unfolded body, including the flares that run out along the bezel.
     static var expanded: CGSize { body(contentSize) }
 
     static func size(_ mode: NotchMode) -> CGSize {
@@ -67,6 +62,5 @@ private struct NotchReveal: ViewModifier {
 }
 
 extension View {
-    /// Fades the view in on a stagger once the notch unfolds.
     func notchReveal(_ index: Int) -> some View { modifier(NotchReveal(index: index)) }
 }

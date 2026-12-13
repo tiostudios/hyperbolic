@@ -1,9 +1,3 @@
-//
-//  TaskStore.swift
-//  intervalwidget
-//
-//  Local SQLite store (replaces Notion). Schema is a contract with the MCP server, do not rename.
-//
 
 import Foundation
 import SQLite3
@@ -11,19 +5,18 @@ import SQLite3
 struct HistoryEntry: Identifiable {
     let id: String
     let task: String
-    let estimatedMinutes: Int     // current timebox in minutes (grows with +30)
-    let plannedMinutes: Int       // the original plan (planned_minutes, else estimated_minutes)
-    let actualSeconds: Int        // real elapsed seconds (precise)
+    let estimatedMinutes: Int
+    let plannedMinutes: Int
+    let actualSeconds: Int
     let finished: Bool
-    let isPaused: Bool         // true when stopped mid-session (over for the day, shown as not done)
+    let isPaused: Bool
     let comments: String
     let createdAt: Date
-    let startedAt: Date?          // when the timer was actually started (nil = not started)
+    let startedAt: Date?
 }
 
 
 nonisolated enum TaskStore {
-    /// Override before first use (tests only).
     nonisolated(unsafe) static var dbURL: URL = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("IntervalWidget/intervals.sqlite")
@@ -31,7 +24,6 @@ nonisolated enum TaskStore {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var db: OpaquePointer?
 
-    // MARK: - Public API (async to keep callers unchanged; work is serialized by `lock`)
 
     static func createEntry(task: String, estimatedMinutes: Int, isQueued: Bool = false, plannedStart: Date? = nil) async throws -> String {
         let id = UUID().uuidString
@@ -43,12 +35,10 @@ nonisolated enum TaskStore {
         return id
     }
 
-    /// Pins a queued task to a time on the day timeline (nil = flows into the first free gap). Sync so a refresh reads it back.
     static func setPlannedStart(taskId: String, _ plannedStart: Date?) throws {
         try write("UPDATE tasks SET planned_start=?, updated_at=?, dirty=1 WHERE id=?", [plannedStart.map(isoMs), stamp(), taskId])
     }
 
-    /// Edit or resize a queued task (title, length, note). Still planning, so the plan moves with the length.
     static func updateQueued(taskId: String, title: String, estimatedMinutes: Int, comments: String) throws {
         try write("UPDATE tasks SET title=?, estimated_minutes=?, planned_minutes=?, comments=?, updated_at=?, dirty=1 WHERE id=?",
                   [title, estimatedMinutes, estimatedMinutes, comments, stamp(), taskId])
@@ -59,9 +49,6 @@ nonisolated enum TaskStore {
                  [actualSeconds, finished ? "done" : "not_done", comments, iso(Date()), stamp(), taskId])
     }
 
-    /// Makes `id` (or a new row when nil) the one running row: every other running row is paused first.
-    /// `startedAt` is the effective start (backdated by prior work), so the run ends at started_at + estimated_minutes.
-    /// Sync on purpose: the row must exist before the next pull reconciles runs.
     static func startRun(id: String?, title: String, estimatedMinutes: Int, startedAt: Date, checkInMinutes: Int) throws -> String {
         let runId = id ?? UUID().uuidString
         try pauseRunning(except: runId)
@@ -77,7 +64,6 @@ nonisolated enum TaskStore {
         return runId
     }
 
-    /// Pauses every running row but `id`, crediting the time since its start (capped at its estimate, never less than recorded).
     static func pauseRunning(except id: String) throws {
         try write("""
             UPDATE tasks SET status='paused', updated_at=?, dirty=1,
@@ -86,12 +72,10 @@ nonisolated enum TaskStore {
             """, [stamp(), id])
     }
 
-    /// +30 or resize on the active run: moves the timebox only, never planned_minutes.
     static func extendRun(taskId: String, estimatedMinutes: Int) throws {
         try write("UPDATE tasks SET estimated_minutes=?, updated_at=?, dirty=1 WHERE id=?", [estimatedMinutes, stamp(), taskId])
     }
 
-    /// Sync so a pull right after Stop can't re-adopt the row.
     static func pauseEntry(taskId: String, actualSeconds: Int) throws {
         try write("UPDATE tasks SET actual_seconds=?, status='paused', updated_at=?, dirty=1 WHERE id=?", [actualSeconds, stamp(), taskId])
     }
@@ -119,13 +103,11 @@ nonisolated enum TaskStore {
         }
     }
 
-    /// Queued rows (the queue lives in these; synced from other laptops too).
     static func fetchQueued() async throws -> [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?, comments: String)] {
         try query("SELECT id,title,estimated_minutes,planned_start,comments FROM tasks WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at",
                   []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), text(s, 3).flatMap(dateMs), text(s, 4) ?? "") }
     }
 
-    /// Rows still marked running, newest start first (ties by id so every laptop picks the same winner).
     static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?, plannedMinutes: Int)] {
         try query("SELECT id,title,estimated_minutes,started_at,check_in_minutes,COALESCE(planned_minutes,estimated_minutes) FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC, id DESC",
                   []) { s in
@@ -134,29 +116,23 @@ nonisolated enum TaskStore {
         }
     }
 
-    /// Keeps status 'running'; sync on purpose (called while the app is terminating).
     static func saveProgress(taskId: String, actualSeconds: Int) throws {
         try write("UPDATE tasks SET actual_seconds=?, updated_at=?, dirty=1 WHERE id=?", [actualSeconds, stamp(), taskId])
     }
 
-    // MARK: - Sync
 
-    /// Called after every local write (SyncClient debounces and pushes).
     nonisolated(unsafe) static var onWrite: (() -> Void)?
 
     static func fetchDirty(limit: Int = 500) throws -> [SyncRow] {
         try query("SELECT \(SyncRow.columns) FROM tasks WHERE dirty=1 ORDER BY updated_at LIMIT ?", [limit], SyncRow.init)
     }
 
-    /// Clears dirty only where updated_at is unchanged since the push, so edits made mid-flight stay dirty.
     static func clearDirty(_ rows: [SyncRow]) throws {
         for r in rows { try run("UPDATE tasks SET dirty=0 WHERE id=? AND updated_at=?", [r.id, r.updated_at]) }
     }
 
-    /// Last-write-wins: a remote row only lands if strictly newer than the local one (dirty or not).
     static func upsertRemote(_ rows: [SyncRow]) throws {
         for r in rows {
-            // shortcut: a row the CHECK constraint rejects is skipped so one bad row can't wedge every pull.
             try? run("""
                 INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes,
@@ -171,10 +147,8 @@ nonisolated enum TaskStore {
         }
     }
 
-    // MARK: - SQLite plumbing
 
     private static func write(_ sql: String, _ args: [Any?]) throws { try run(sql, args); onWrite?() }
-    /// Millisecond UTC; fixed width so SQL string comparison matches time order.
     private static func stamp() -> String { isoMs(Date()) }
     private static func isoMs(_ d: Date) -> String {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -185,7 +159,6 @@ nonisolated enum TaskStore {
         return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
     }
 
-    // Fixed-width UTC so string comparison in SQL matches time order.
     private static func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
     private static func date(_ s: String?) -> Date? { s.flatMap { ISO8601DateFormatter().date(from: $0) } }
     private static func text(_ s: OpaquePointer?, _ i: Int32) -> String? {
@@ -203,8 +176,7 @@ nonisolated enum TaskStore {
         var handle: OpaquePointer?
         guard sqlite3_open(dbURL.path, &handle) == SQLITE_OK else { db = handle; defer { sqlite3_close(handle); db = nil }; throw err() }
         db = handle
-        sqlite3_busy_timeout(handle, 5000) // the MCP server reads/writes the same file
-        // v1 -> v2: ALTER needs a default for NOT NULL; backfill then pins real values.
+        sqlite3_busy_timeout(handle, 5000)
         let ddl = """
             PRAGMA journal_mode=WAL;
             BEGIN IMMEDIATE;
@@ -231,9 +203,6 @@ nonisolated enum TaskStore {
         var s: OpaquePointer?
         sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
         let version = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-        // v2 -> v3: check_in_minutes (nullable, 10 when null). v3 -> v4: planned_start (nullable ISO ms UTC).
-        // v4 -> v5: planned_minutes, the original plan (+30 only moves estimated_minutes); backfilled like D1 0005, so no re-upload.
-        // A fresh table (version 0) already has every column.
         if version < 5 {
             let up = """
                 BEGIN IMMEDIATE;
@@ -282,7 +251,6 @@ nonisolated enum TaskStore {
     }
 }
 
-/// One task row on the wire (snake_case = JSON keys = column names). Nils encode as JSON null.
 nonisolated struct SyncRow: Codable, Equatable {
     var id, title: String
     var estimated_minutes, actual_seconds: Int

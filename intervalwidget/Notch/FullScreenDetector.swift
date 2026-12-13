@@ -1,8 +1,6 @@
-// Adapted from Codenotch (MIT, (c) 2026 Vinz), github.com/vinzdg/codenotch
 import AppKit
 import CoreGraphics
 
-/// Whether the frontmost app has a window covering the whole screen.
 enum FullScreenDetector {
     static func isFullScreen(
         screenBounds: CGRect,
@@ -20,7 +18,6 @@ enum FullScreenDetector {
                 return true
             }
 
-            // Full-screen window starting below the menu bar or camera notch.
             let maxTopInset = max(safeAreaTopInset, 40.0) + 4.0
             let reachesBottom = abs(b.maxY - screenBounds.maxY) <= 4
             let startsNearTop = b.origin.y >= screenBounds.origin.y - 4
@@ -36,7 +33,6 @@ enum FullScreenDetector {
               let frontApp = NSWorkspace.shared.frontmostApplication,
               frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else { return false }
 
-        // AppKit's origin is bottom-left of the primary screen, CoreGraphics' is top-left.
         let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
         let cgBounds = CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY,
                               width: screen.frame.width, height: screen.frame.height)

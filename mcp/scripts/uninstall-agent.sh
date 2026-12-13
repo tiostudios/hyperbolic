@@ -1,5 +1,4 @@
 #!/bin/sh
-# Stop and remove the LaunchAgent. Keeps the token unless `--purge`. `--dry-run` changes nothing.
 set -eu
 DRY=0; PURGE=0
 for a in "$@"; do case $a in --dry-run) DRY=1;; --purge) PURGE=1;; esac; done

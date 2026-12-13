@@ -1,4 +1,3 @@
-// Round-trip test for TaskStore. Run: scripts/test-taskstore.sh
 import Foundation
 import SQLite3
 
@@ -23,7 +22,6 @@ import SQLite3
         return String(cString: t)
     }
 
-    /// v1 database on disk -> opened by TaskStore -> v2 with backfilled updated_at, rows dirty, data intact.
     static func migrate() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("v1-\(UUID().uuidString)/intervals.sqlite")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -42,7 +40,7 @@ import SQLite3
         sqlite3_close(h)
 
         TaskStore.dbURL = url
-        let q = try await TaskStore.fetchQueued()   // first use triggers migration
+        let q = try await TaskStore.fetchQueued()
         assert(q.count == 1 && q[0].id == "c")
 
         let h2 = rawOpen(url)
@@ -61,7 +59,7 @@ import SQLite3
     static func sync() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sy-\(UUID().uuidString)")
         TaskStore.dbURL = dir.appendingPathComponent("intervals.sqlite")
-        _ = try await TaskStore.fetchQueued()   // creates the db
+        _ = try await TaskStore.fetchQueued()
         let h = rawOpen(TaskStore.dbURL)
         func dirty(_ id: String) -> String? { scalar(h, "SELECT dirty FROM tasks WHERE id='\(id)'") }
         func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
@@ -69,7 +67,6 @@ import SQLite3
             SyncRow(id: id, title: title, status: "done", created_at: "2026-01-01T00:00:00.000Z", updated_at: upd)
         }
 
-        // every write sets updated_at + dirty
         let id = try await TaskStore.createEntry(task: "mine", estimatedMinutes: 5, isQueued: true)
         assert(dirty(id) == "1" && field(id, "updated_at")!.count == 24, "create marks dirty with ms timestamp")
         let t0 = field(id, "updated_at")!
@@ -79,17 +76,15 @@ import SQLite3
         try await TaskStore.archiveEntry(taskId: id)
         assert(field(id, "deleted_at") != nil && dirty(id) == "1", "soft delete is a dirty write")
 
-        // clearDirty only if updated_at unchanged since push
         let pushed = try TaskStore.fetchDirty()
         assert(pushed.count == 1 && pushed[0].deleted_at != nil)
         try await Task.sleep(nanoseconds: 5_000_000)
-        try TaskStore.pauseEntry(taskId: id, actualSeconds: 1)   // edit mid-flight
+        try TaskStore.pauseEntry(taskId: id, actualSeconds: 1)
         try TaskStore.clearDirty(pushed)
         assert(dirty(id) == "1", "edited during push stays dirty")
         try TaskStore.clearDirty(try TaskStore.fetchDirty())
         assert(dirty(id) == "0")
 
-        // merge rules
         try TaskStore.upsertRemote([row("r1", "2026-06-01T00:00:00.000Z")])
         assert(field("r1", "title") == "remote" && dirty("r1") == "0", "unknown remote row inserted clean")
         try TaskStore.upsertRemote([row("r1", "2026-07-01T00:00:00.000Z", title: "newer")])
@@ -107,12 +102,10 @@ import SQLite3
         try TaskStore.upsertRemote([SyncRow(id: "bad", title: "x", status: "bogus", created_at: "x", updated_at: "2030")])
         assert(field("bad", "id") == nil, "invalid row skipped, not fatal")
 
-        // queued rows round-trip into the queue source
         try TaskStore.upsertRemote([SyncRow(id: "q1", title: "from laptop B", status: "queued", created_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z")])
         let queued = try await TaskStore.fetchQueued()
         assert(queued.contains { $0.id == "q1" && $0.title == "from laptop B" })
 
-        // wire format: nulls present as JSON null; check_in_minutes round-trips and may be absent from an old server
         let json = String(data: try JSONEncoder().encode(row("w", "u")), encoding: .utf8)!
         assert(json.contains("\"started_at\":null") && json.contains("\"deleted_at\":null") && json.contains("\"check_in_minutes\":null") && json.contains("\"planned_start\":null"), json)
         var ci = row("ci", "2026-06-01T00:00:00.000Z"); ci.check_in_minutes = 15
@@ -127,7 +120,6 @@ import SQLite3
         assert(dirtyCi?.check_in_minutes == 15, "pushed check-in read back")
         sqlite3_exec(h, "UPDATE tasks SET dirty=0 WHERE id='ci'", nil, nil, nil)
 
-        // planned_start: written by the app (ms UTC), read back into the queue, pushed, pulled, absent from an old client
         let at = Date(timeIntervalSince1970: 1_800_000_000.25)
         let pq = try await TaskStore.createEntry(task: "pinned", estimatedMinutes: 30, isQueued: true, plannedStart: at)
         assert(field(pq, "planned_start") == "2027-01-15T08:00:00.250Z", field(pq, "planned_start") ?? "nil")
@@ -146,7 +138,6 @@ import SQLite3
         ps.planned_start = nil; ps.updated_at = "2026-06-02T00:00:00.000Z"
         try TaskStore.upsertRemote([ps])
         assert(field("ps", "planned_start") == nil, "remote unpin lands")
-        // planned_minutes: JSON null by default, round-trips, lands on pull, pushes back, absent from an old client
         assert(json.contains("\"planned_minutes\":null"), json)
         var pm = row("pm", "2026-06-01T00:00:00.000Z"); pm.estimated_minutes = 83; pm.planned_minutes = 30
         let pmBack = try JSONDecoder().decode(SyncRow.self, from: try JSONEncoder().encode(pm))
@@ -160,7 +151,6 @@ import SQLite3
         assert(noPin.planned_start == nil && noPin.planned_minutes == nil, "missing key decodes as nil")
         try TaskStore.clearDirty(try TaskStore.fetchDirty())
 
-        // engine: push dirty, clear, pull, advance since
         nonisolated final class Fake: SyncTransport {
             var pushed: [[SyncRow]] = []; var fail = false; var remote: [SyncRow] = []; var sinceSeen: String?
             func pull(since: String) async throws -> (rows: [SyncRow], now: String) {
@@ -186,7 +176,6 @@ import SQLite3
         assert(f.pushed.flatMap { $0 }.count == before && left.isEmpty, "pushed and cleared")
         assert(field("r2", "title") == "remote", "pulled row merged")
 
-        // batching: 1200 dirty rows go out in 500/500/200
         for i in 0..<1200 { try TaskStore.upsertRemote([row("bulk\(i)", "2026-09-01T00:00:00.000Z")]) }
         sqlite3_exec(h, "UPDATE tasks SET dirty=1 WHERE id LIKE 'bulk%'", nil, nil, nil)
         let f2 = Fake()
@@ -195,7 +184,6 @@ import SQLite3
         print("sync merge OK")
     }
 
-    /// v2 database (current shipped schema) -> v3: column added, rows untouched and not re-uploaded.
     static func migrate3() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("v2-\(UUID().uuidString)/intervals.sqlite")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -222,7 +210,6 @@ import SQLite3
         print("v3 migration OK")
     }
 
-    /// v3 database (current shipped schema) -> v4: planned_start added as NULL, rows untouched and not re-uploaded.
     static func migrate4() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("v3-\(UUID().uuidString)/intervals.sqlite")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -245,7 +232,6 @@ import SQLite3
         assert(scalar(h2, "PRAGMA user_version") == "5")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v4 migration must not re-upload rows")
         assert(scalar(h2, "SELECT check_in_minutes||comments||updated_at FROM tasks WHERE id='q'") == "15note2026-01-02T10:00:00.000Z", "row intact")
-        // migration ran once: reopening is a no-op (a second ALTER would fail)
         sqlite3_close(h2)
         let h3 = rawOpen(url)
         assert(sqlite3_exec(h3, "SELECT planned_start FROM tasks", nil, nil, nil) == SQLITE_OK)
@@ -253,7 +239,6 @@ import SQLite3
         print("v4 migration OK")
     }
 
-    /// v4 database (current shipped schema) -> v5: planned_minutes backfilled from estimated_minutes, not re-uploaded.
     static func migrate5() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("v4-\(UUID().uuidString)/intervals.sqlite")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -281,7 +266,6 @@ import SQLite3
         print("v5 migration OK")
     }
 
-    /// The real IntervalTimerManager against a temp DB: every run change lands in the row, and the newest running row wins.
     static func runs() async throws {
         TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("rn-\(UUID().uuidString)/intervals.sqlite")
         _ = try TaskStore.fetchRunning()
@@ -315,7 +299,6 @@ import SQLite3
         assert(relaunched.phase == .running && relaunched.activeTaskId == id && relaunched.estimatedTotalSeconds == 7200 && relaunched.plannedMinutes == 30, "relaunch keeps +30 and the plan")
         assert(near(relaunched.totalSecondsRemaining, 7200) && relaunched.checkInMinutesRunning == 10)
 
-        // laptop B started a run after ours: two running rows, newest start wins everywhere, ours is paused with its time
         let b = SyncRow(id: "B", title: "from B", estimated_minutes: 30, status: "running", created_at: ago(600),
                         started_at: ago(600), updated_at: "2099-01-01T00:00:00.000Z", check_in_minutes: 15)
         sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(1200))' WHERE id='\(id)'", nil, nil, nil)
@@ -325,13 +308,11 @@ import SQLite3
         assert(near(m.totalSecondsRemaining, 1200), "time left from started_at + estimate: \(m.totalSecondsRemaining)")
         assert(field(id, "status") == "paused" && near(Int(field(id, "actual_seconds")!)!, 1200) && field(id, "dirty") == "1", "older run paused and synced")
 
-        // B stopped on laptop B -> nothing running here either
         var bStopped = b; bStopped.status = "paused"; bStopped.updated_at = "2099-01-02T00:00:00.000Z"
         try TaskStore.upsertRemote([bStopped])
         m.syncRunning()
         assert(m.phase == .idle && m.activeTaskId == nil, "remote stop ends the local run")
 
-        // a remote run whose end already passed opens Review
         let c = SyncRow(id: "C", title: "late", estimated_minutes: 30, status: "running", created_at: ago(2400),
                         started_at: ago(2400), updated_at: "2099-01-03T00:00:00.000Z")
         try TaskStore.upsertRemote([c])
@@ -342,7 +323,6 @@ import SQLite3
         try await settle()
         assert(m.phase == .idle && field("C", "status") == "done")
 
-        // Stop ends the task for the day: paused with its time, counted as not done, never re-adopted
         m.startQueued(QueueTask(name: "stop me", minutes: 30))
         let sid = m.activeTaskId!
         sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(300))' WHERE id='\(sid)'", nil, nil, nil)
@@ -354,7 +334,6 @@ import SQLite3
         try await settle()
         assert(m.reviewedToday.contains { $0.id == sid && !$0.finished }, "stopped task counts as not done")
 
-        // drag pins a queued task: row and queue both carry it
         m.addToQueue(name: "pin me", minutes: 30)
         try await settle()
         let pin = m.queue.first { $0.name == "pin me" }!
@@ -365,7 +344,6 @@ import SQLite3
         try await settle()
         assert(m.queue.first { $0.taskId == pin.taskId }?.plannedStart == when, "pin survives a refresh from the DB")
 
-        // queued edit is still planning: both columns move; starting it keeps that plan, +30 doesn't touch it
         assert(field(pin.taskId!, "planned_minutes") == "30", "queued add records the plan")
         m.editQueued(pin.id, name: "pin me", minutes: 45, note: "")
         assert(field(pin.taskId!, "planned_minutes") == "45" && field(pin.taskId!, "estimated_minutes") == "45", "queued edit moves both")
@@ -381,7 +359,6 @@ import SQLite3
         assert(m.completedToday.first { $0.id == pin.taskId }?.plannedMinutes == 45)
         let o = m.overEstimate!
         assert(abs(o - (1.0 + 83.0 / 45) / 2) < 0.02, "Over estimate = mean worked/planned over finished tasks: \(o)")
-        // placement after a pull: queued pins in the past or on a finished block move after it; finished rows are never written
         let fin = SyncRow(id: "F", title: "finished", estimated_minutes: 30, actual_seconds: 25 * 60, status: "done", created_at: ago(20 * 60),
                           started_at: ago(20 * 60), finished_at: ago(-5 * 60), updated_at: "2026-01-01T00:00:00.000Z")
         let onTop = SyncRow(id: "P1", title: "ai pinned", estimated_minutes: 30, created_at: ago(60), updated_at: "2026-01-01T00:00:01.000Z", planned_start: ago(60))
@@ -433,7 +410,6 @@ import SQLite3
         let after = try await TaskStore.fetchTodayEntries()
         assert(after.count == 1 && after[0].id == direct)
 
-        // schema contract
         var h: OpaquePointer?
         sqlite3_open(TaskStore.dbURL.path, &h)
         var s: OpaquePointer?
