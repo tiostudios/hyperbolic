@@ -200,7 +200,7 @@ private struct DayPlan: View {
                         let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
-                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0)) { dy, ended in resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour) }
+                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0), cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour) }
                             .offset(x: Self.left + bw * Double(lane.lane), y: DayLayout.handleTop(blockTop: y0, bottom: y1 - 1))
                     }
                     Text(gutter(now)).font(.system(size: 10, weight: .bold).monospacedDigit())
@@ -343,8 +343,11 @@ private struct BlockView: View {
 /// Invisible 14pt grab zone over a block's bottom edge; a 24x3 grip shows on hover.
 private struct ResizeHandle: View {
     let width: Double
+    let cancel: () -> Void
     let resize: (Double, Bool) -> Void
     @State private var hovering = false
+    /// A cancelled drag (panel closed, focus lost) never calls onEnded; this resets anyway, so the preview length can't stick.
+    @GestureState private var dragging = false
 
     var body: some View {
         Color.clear.frame(width: width, height: DayLayout.handleHeight).contentShape(Rectangle())
@@ -352,7 +355,9 @@ private struct ResizeHandle: View {
             .onHover { hovering = $0 }
             .pointerStyle(.rowResize)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("day"))
+                .updating($dragging) { _, d, _ in d = true }
                 .onChanged { resize($0.translation.height, false) }
                 .onEnded { resize($0.translation.height, true) })
+            .onChange(of: dragging) { _, on in if !on { cancel() } }
     }
 }
