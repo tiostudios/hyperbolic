@@ -11,7 +11,7 @@ final class NotchController {
     var hoverOpen = false
     var mode: NotchMode {
         if timer.phase != .running { return .open }
-        return timer.checkInPrompt ? .bubble : (hoverOpen ? .open : .pill)
+        return hoverOpen ? .open : .pill
     }
     var edge: NotchEdge {
         didSet { UserDefaults.standard.set(edge.rawValue, forKey: "notchEdge"); reposition() }

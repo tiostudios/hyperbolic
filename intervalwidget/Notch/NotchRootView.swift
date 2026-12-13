@@ -23,9 +23,7 @@ struct NotchRootView: View {
                     .animation(NotchMotion.crossfade, value: open)
             }
             .overlay(alignment: align) { // unfolded body, fixed size and clipped by the shape while it grows
-                Group {
-                    if mode == .bubble { CheckInBubble(timerManager: timer) } else { ContentView(timerManager: timer, sync: sync, controller: controller) }
-                }
+                ContentView(timerManager: timer, sync: sync, controller: controller)
                 .padding(.horizontal, NotchLayout.side)
                 .padding(.vertical, NotchLayout.flare + 12)
                 .fixedSize()
@@ -39,8 +37,8 @@ struct NotchRootView: View {
     }
 }
 
-/// What the collapsed pill shows while a task runs: a vertical bar that fills top to bottom
-/// (time used, like a timeline reading down) with a tick per check-in, and the time left under it.
+/// What the collapsed pill shows while a task runs: a vertical bar that drains top to bottom
+/// (time left, shrinking toward the bottom) with a fixed mark per check-in, and the time left under it.
 private struct PillReadout: View {
     let timer: IntervalTimerManager
     let edge: NotchEdge
@@ -54,7 +52,7 @@ private struct PillReadout: View {
     var body: some View {
         if timer.phase == .running {
             VStack(spacing: 6) {
-                TimeBar(timer: timer, vertical: true, thickness: 7, pulse: timer.secondsUntilCheckIn <= 10)
+                TimeBar(timer: timer, vertical: true, thickness: 7)
                 Text(left)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))

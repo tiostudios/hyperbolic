@@ -23,8 +23,8 @@ struct ContentView: View {
         var icon: String {
             switch self {
             case .now: "timer"
-            case .queue: "list.bullet"
-            case .today: "chart.bar"
+            case .queue: "tray.full"
+            case .today: "chart.bar.xaxis"
             case .settings: "gearshape"
             }
         }
@@ -34,10 +34,6 @@ struct ContentView: View {
         // Review stays on Now until saved.
         let tab = timerManager.phase == .review ? Tab.now : selectedTab
         VStack(spacing: 0) {
-            TabBar(selected: $selectedTab, locked: timerManager.phase == .review)
-                .notchReveal(0)
-            Divider().overlay(Color.white.opacity(0.08))
-
             Group {
                 switch tab {
                 case .now:
@@ -53,6 +49,10 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .notchReveal(1)
+
+            Divider().overlay(Color.white.opacity(0.08))
+            TabBar(selected: $selectedTab, locked: timerManager.phase == .review)
+                .notchReveal(0)
         }
         .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
         .preferredColorScheme(.dark)
@@ -75,17 +75,15 @@ struct TabBar: View {
                 Button {
                     if !locked { selected = tab }
                 } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.icon).font(.system(size: 13, weight: .medium))
-                        Text(tab == .settings ? " " : tab.rawValue).font(.system(size: 10, weight: .medium)) // gear: icon only, label keeps the row height
-                    }
-                    .frame(maxWidth: tab == .settings ? 48 : .infinity)
+                    Image(systemName: tab.icon).font(.system(size: 15, weight: .medium))
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .foregroundStyle(selected == tab ? NotchTheme.accent : NotchTheme.dim)
                     .background(selected == tab ? NotchTheme.accent.opacity(0.08) : Color.clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(tab.rawValue)
                 .opacity(locked && selected != tab ? 0.35 : 1)
             }
         }
@@ -160,39 +158,36 @@ private struct Action: View {
     }
 }
 
-/// Progress bar with a tick at every check-in. Fills left→right, or top→bottom when `vertical`.
-/// Full progress turns it orange (time is up or over). `pulse` makes it glow.
+/// Time-left bar: full at the start, empty at the end. It shrinks toward the left, or toward the bottom
+/// when `vertical`. Check-in marks are fixed on the track, so the shrinking bar passes them.
 struct TimeBar: View {
     let timer: IntervalTimerManager
     var vertical = false
     var thickness: CGFloat = 8
-    var pulse = false
-    @State private var on = false
 
     var body: some View {
-        let p = timer.progress
+        let left = 1 - timer.progress
         let total = max(timer.estimatedTotalSeconds / 60, 1), every = timer.checkInMinutesRunning
-        // shortcut: ticks count from the start; after +30 or a resume the real check-ins can sit off the grid.
-        let ticks = every > 0 && total / every <= 60 ? Array(stride(from: every, to: total, by: every)) : []
-        let color = p >= 1 ? NotchTheme.warn : NotchTheme.accent
+        // shortcut: marks count from the start; after +30 or a resume the real check-ins can sit off the grid.
+        let marks = every > 0 && total / every <= 60 ? Array(stride(from: every, to: total, by: every)) : []
         GeometryReader { g in
             let len = vertical ? g.size.height : g.size.width
             ZStack(alignment: vertical ? .top : .leading) {
                 Capsule().fill(Color.white.opacity(0.14))
-                Capsule().fill(color)
-                    .frame(width: vertical ? thickness : len * p, height: vertical ? len * p : thickness)
-                    .animation(.linear(duration: 1), value: p)
-                ForEach(ticks, id: \.self) { m in
+                Capsule().fill(NotchTheme.accent)
+                    .frame(width: vertical ? thickness : len * left, height: vertical ? len * left : thickness)
+                    .offset(y: vertical ? len * (1 - left) : 0)
+                    .animation(.linear(duration: 1), value: left)
+                ForEach(marks, id: \.self) { m in
+                    let at = len * CGFloat(vertical ? m : total - m) / CGFloat(total) - 0.5 // elapsed m min = remaining total-m
                     Rectangle().fill(Color.white.opacity(0.55))
                         .frame(width: vertical ? thickness + 6 : 1, height: vertical ? 1 : thickness + 6)
-                        .offset(x: vertical ? 0 : len * CGFloat(m) / CGFloat(total) - 0.5, y: vertical ? len * CGFloat(m) / CGFloat(total) - 0.5 : 0)
+                        .offset(x: vertical ? 0 : at, y: vertical ? at : 0)
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: vertical ? .top : .leading)
         }
         .frame(width: vertical ? thickness : nil, height: vertical ? nil : thickness)
-        .shadow(color: color.opacity(pulse ? (on ? 0.9 : 0.15) : 0), radius: pulse ? 6 : 0)
-        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = true } }
     }
 }
 
@@ -226,10 +221,6 @@ struct StartView: View {
             TextField("What's next?", text: $timerManager.taskName)
                 .field()
                 .onSubmit { t.start() }
-                .onKeyPress(.return, phases: .down) { press in // ⌘Enter parks it in the queue instead
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    addToQueue(); return .handled
-                }
 
             HStack(spacing: 6) {
                 ForEach(IntervalTimerManager.durations, id: \.self) { m in
@@ -261,19 +252,11 @@ struct StartView: View {
             HStack(spacing: 8) {
                 Action(title: "Start \(fmt(t.durationMinutes))", subtitle: "Enter", primary: true) { t.start() }
                     .frame(maxWidth: .infinity)
-                Action(title: "+ Queue", subtitle: "⌘Enter", disabled: t.taskName.trimmingCharacters(in: .whitespaces).isEmpty) { addToQueue() }
-                    .frame(width: 96)
             }
-            AddedNote(timerManager: t)
             Spacer(minLength: 0)
         }
         .padding(16)
         .onAppear { custom = !IntervalTimerManager.durations.contains(t.durationMinutes); customText = "\(t.durationMinutes)" }
-        .animation(.easeInOut(duration: 0.15), value: t.addedNote)
-    }
-
-    private func addToQueue() {
-        if timerManager.addToQueue(name: timerManager.taskName, minutes: timerManager.durationMinutes) { timerManager.taskName = "" }
     }
 }
 
@@ -285,41 +268,18 @@ struct RunningView: View {
     var body: some View {
         let t = timerManager
         VStack(spacing: 12) {
-            VStack(spacing: 0) {
-                Text(t.formattedRemaining).font(.system(size: 44, weight: .bold).monospacedDigit())
-                Text("left").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-            }
-            TimeBar(timer: t, thickness: 16, pulse: t.secondsUntilCheckIn <= 10)
             Text(t.taskName).font(.system(size: 19, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-
-            HStack(spacing: 8) {
-                Image(systemName: "bell").font(.system(size: 12)).foregroundStyle(NotchTheme.accent)
-                Text("Next check-in in \(t.minutesUntilCheckIn)m").font(.system(size: 12))
-                Spacer()
-                Text("every \(t.checkInMinutesRunning)m").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 10))
+            Text(t.formattedRemaining).font(.system(size: 52, weight: .bold).monospacedDigit())
+            TimeBar(timer: t, thickness: 16)
+            Spacer(minLength: 0)
 
             HStack(spacing: 8) {
                 Action(title: "Done", icon: "checkmark", primary: true) { t.finishEarly() }.frame(maxWidth: .infinity)
                 Action(title: "+30") { t.extend() }.frame(width: 64)
                 Action(title: "Stop") { t.cancel() }.frame(width: 64)
             }
-
-            // Dump an idea without stopping the timer.
-            HStack(spacing: 6) {
-                TextField("Add to queue…", text: $timerManager.newQueueName).field()
-                    .onSubmit { t.addFromQueueField() }
-                Button { t.addFromQueueField() } label: {
-                    Image(systemName: "plus.circle.fill").font(.system(size: 22)).foregroundStyle(NotchTheme.accent)
-                }.buttonStyle(.plain)
-            }
-            AddedNote(timerManager: t)
-            Spacer(minLength: 0)
         }
         .padding(16)
-        .animation(.easeInOut(duration: 0.15), value: t.addedNote)
     }
 }
 
@@ -530,30 +490,5 @@ struct SettingsView: View {
         }
         .toggleStyle(.checkbox).font(.system(size: 13))
         .padding(16)
-    }
-}
-
-// MARK: - Check-in bubble
-
-struct CheckInBubble: View {
-    let timerManager: IntervalTimerManager
-
-    var body: some View {
-        let t = timerManager
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                caption("Check-in · every \(t.checkInMinutesRunning)m")
-                Text("Still on \(t.taskName)?").font(.system(size: 16, weight: .semibold)).lineLimit(2)
-                HStack(spacing: 8) {
-                    TimeBar(timer: t, thickness: 6, pulse: true)
-                    Text("\(t.formattedRemaining) left").font(.system(size: 11).monospacedDigit()).foregroundStyle(NotchTheme.dim)
-                }
-                HStack(spacing: 8) {
-                    Action(title: "Yes, keep going", primary: true) { t.dismissCheckIn() }.frame(maxWidth: .infinity)
-                    Action(title: "Switch task") { t.cancel() }
-                }
-            }
-        }
-        .frame(width: NotchLayout.bubbleContent.width, height: NotchLayout.bubbleContent.height, alignment: .topLeading)
     }
 }

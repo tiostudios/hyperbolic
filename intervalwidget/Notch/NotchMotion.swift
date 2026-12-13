@@ -17,15 +17,14 @@ enum NotchMotion {
     }
 }
 
-/// pill: vertical bar + time left while a task runs; bubble: the check-in question; open: the full panel.
-enum NotchMode { case pill, bubble, open }
+/// pill: vertical bar + time left while a task runs; open: the full panel.
+enum NotchMode { case pill, open }
 
 enum NotchLayout {
     static let flare: CGFloat = 16
     static let corner: CGFloat = 22
     static let side: CGFloat = 14
     static let contentSize = CGSize(width: 340, height: 430)
-    static let bubbleContent = CGSize(width: 340, height: 140)
 
     private static func body(_ c: CGSize) -> CGSize {
         CGSize(width: c.width + 2 * side, height: c.height + 2 * (flare + 12))
@@ -37,7 +36,6 @@ enum NotchLayout {
     static func size(_ mode: NotchMode) -> CGSize {
         switch mode {
         case .pill: CGSize(width: 46, height: 136)
-        case .bubble: body(bubbleContent)
         case .open: expanded
         }
     }

@@ -39,7 +39,6 @@ final class IntervalTimerManager {
     static let durations = [30, 60, 90, 120]
     static let checkInOptions = [5, 10, 15]
     static let extendMinutes = 30
-    static let promptSeconds = 10
     static let defaultCheckIn = 10
 
     // MARK: - State
@@ -69,8 +68,6 @@ final class IntervalTimerManager {
     // Running state
     var totalSecondsRemaining: Int = 0
     var estimatedTotalSeconds: Int = 0
-    var secondsUntilCheckIn: Int = 0
-    var checkInPrompt: Bool = false
 
     // task row for the active task
     var activeTaskId: String? = nil
@@ -81,7 +78,6 @@ final class IntervalTimerManager {
     private var priorSeconds = 0          // worked before this session (resumed tasks)
     private var endsAt = Date()
     private var nextCheckInAt = Date()
-    private var promptUntil = Date()
     private var checkInEvery = 600
     private var noteTimer: Timer?
     var actualSecondsWorked: Int = 0
@@ -160,7 +156,6 @@ final class IntervalTimerManager {
     }
 
     var checkInMinutesRunning: Int { checkInEvery / 60 }
-    var minutesUntilCheckIn: Int { (secondsUntilCheckIn + 59) / 60 }
 
     // MARK: - Stats (Today tab)
 
@@ -216,8 +211,6 @@ final class IntervalTimerManager {
         totalSecondsRemaining = estimatedTotalSeconds
         endsAt = now.addingTimeInterval(TimeInterval(estimatedTotalSeconds))
         nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
-        secondsUntilCheckIn = checkInEvery
-        checkInPrompt = false
         phase = .running
         startTicking()
 
@@ -253,17 +246,11 @@ final class IntervalTimerManager {
         let now = Date()
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
         if totalSecondsRemaining == 0 { timeIsUp(); return }
-        secondsUntilCheckIn = max(0, Int(ceil(nextCheckInAt.timeIntervalSince(now))))
-        if now >= nextCheckInAt {
+        if now >= nextCheckInAt { // just the sound; the marks on the bar are the only visual
             beep()
-            checkInPrompt = true
-            promptUntil = now.addingTimeInterval(TimeInterval(Self.promptSeconds))
             nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
         }
-        if checkInPrompt && now >= promptUntil { checkInPrompt = false }
     }
-
-    func dismissCheckIn() { checkInPrompt = false }
 
     private func timeIsUp() {
         beep()
@@ -275,7 +262,6 @@ final class IntervalTimerManager {
     private func enterReview(timedOut: Bool) {
         actualSecondsWorked = elapsed()
         stopTicking()
-        checkInPrompt = false
         self.timedOut = timedOut
         reviewDidFinish = true
         reviewPark = false
@@ -305,7 +291,6 @@ final class IntervalTimerManager {
         let secs = elapsed()
         currentSessionId = nil   // an orphaned create will archive itself
         stopTicking()
-        checkInPrompt = false
         let pageId = activeTaskId
         startedAt = nil
         activeTaskId = nil
