@@ -320,10 +320,6 @@ struct ReviewView: View {
                 Pill(title: "Not yet (N)", selected: !t.reviewDidFinish) { t.reviewDidFinish = false }
                 Pill(title: "+30 min") { t.extend() }
             }
-            if !t.reviewDidFinish {
-                Toggle("Park in queue", isOn: $timerManager.reviewPark)
-                    .toggleStyle(.checkbox).font(.system(size: 12))
-            }
 
             TextField("A few words on what got done", text: $timerManager.reviewComment)
                 .field().focused($noteFocused)

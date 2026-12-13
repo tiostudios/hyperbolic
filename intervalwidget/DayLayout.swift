@@ -39,16 +39,50 @@ enum DayLayout {
             }
             return top
         }
+
+        /// Inverse of `y`: the time at a point on the timeline (inside a sleep band, proportional).
+        func date(_ y: Double) -> Date {
+            var top = 0.0
+            for s in segments {
+                let h = s.collapsed ? bandHeight : s.end.timeIntervalSince(s.start) / 3600 * pointsPerHour
+                if y < top + h { return s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) * max(y - top, 0) / h) }
+                top += h
+            }
+            return windowEnd
+        }
     }
 
-    /// Back-to-back from `from`, in queue order.
-    static func stacked(_ queue: [(id: String, title: String, minutes: Int)], from: Date) -> [DayBlock] {
-        var t = from
-        return queue.map { q in
-            let end = t.addingTimeInterval(TimeInterval(q.minutes * 60))
-            defer { t = end }
-            return DayBlock(id: q.id, title: q.title, start: t, end: end, kind: .queued)
+    /// Queued tasks laid out from `from` (now, or the running task's end). Pinned ones sit at their time, never before
+    /// `from` and pushed past an earlier pin if two collide; unpinned ones go back-to-back in queue order, each in the
+    /// first gap after the previous one that fits, so a pin pushes the following unpinned tasks later.
+    static func planned(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> [DayBlock] {
+        func block(_ q: (id: String, title: String, minutes: Int, at: Date?), _ s: Date) -> DayBlock {
+            DayBlock(id: q.id, title: q.title, start: s, end: s.addingTimeInterval(TimeInterval(q.minutes * 60)), kind: .queued)
         }
+        var pins: [DayBlock] = []
+        for q in queue.filter({ $0.at != nil }).sorted(by: { $0.at! < $1.at! }) {
+            pins.append(block(q, max(q.at!, pins.last?.end ?? from, from)))
+        }
+        var t = from, flow: [DayBlock] = []
+        for q in queue where q.at == nil {
+            let d = TimeInterval(q.minutes * 60)
+            while let p = pins.first(where: { $0.start < t.addingTimeInterval(d) && $0.end > t }) { t = p.end }
+            flow.append(block(q, t))
+            t = t.addingTimeInterval(d)
+        }
+        return (pins + flow).sorted { $0.start < $1.start }
+    }
+
+    /// Five-minute grid (local time zones are whole multiples of 5 min, so this matches the wall clock).
+    static func snap(_ d: Date, up: Bool = false) -> Date {
+        let n = d.timeIntervalSinceReferenceDate / 300
+        return Date(timeIntervalSinceReferenceDate: (up ? n.rounded(.up) : n.rounded()) * 300)
+    }
+
+    /// A drop may not land on another pinned task (unpinned ones just move out of the way).
+    static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
+        let end = start.addingTimeInterval(TimeInterval(minutes * 60))
+        return pins.contains { $0.id != id && $0.start < end && $0.end > start }
     }
 
     /// Orange rule: the plan runs past the midnight that closes the current waking day (waking day starts at 08:00).

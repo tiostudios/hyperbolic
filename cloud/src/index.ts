@@ -21,7 +21,7 @@ const unauthorized = () => new Response("unauthorized", { status: 401, headers: 
 type Task = {
   id: string; title: string; estimated_minutes: number; actual_seconds: number; status: string; comments: string;
   created_at: string; started_at: string | null; finished_at: string | null; deleted_at: string | null; updated_at: string;
-  check_in_minutes: number | null;
+  check_in_minutes: number | null; planned_start: string | null;
 };
 
 /** Returns the validated row or an error string. Never trusts extra fields: only known columns are copied. */
@@ -39,23 +39,24 @@ function parseTask(r: any): Task | string {
   if (!str("comments", 100_000)) return `bad comments for ${r.id}`;
   if (!ts("created_at") || !ts("updated_at")) return `bad created_at/updated_at for ${r.id}`;
   if (!optTs("started_at") || !optTs("finished_at") || !optTs("deleted_at")) return `bad started_at/finished_at/deleted_at for ${r.id}`;
+  if (!optTs("planned_start")) return `bad planned_start for ${r.id}`;
   if (r.check_in_minutes != null && !(Number.isInteger(r.check_in_minutes) && r.check_in_minutes >= 1 && r.check_in_minutes <= 120)) return `bad check_in_minutes for ${r.id}`;
   return {
     id: r.id, title: r.title, estimated_minutes: r.estimated_minutes, actual_seconds: r.actual_seconds, status: r.status, comments: r.comments,
     created_at: r.created_at, started_at: r.started_at ?? null, finished_at: r.finished_at ?? null, deleted_at: r.deleted_at ?? null, updated_at: r.updated_at,
-    check_in_minutes: r.check_in_minutes ?? null,
+    check_in_minutes: r.check_in_minutes ?? null, planned_start: r.planned_start ?? null,
   };
 }
 
 // synced_at is a server cursor and is never sent to clients.
-const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes";
+const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start";
 
 const UPSERT = `INSERT INTO tasks (${CLIENT_COLS},synced_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes, actual_seconds=excluded.actual_seconds,
     status=excluded.status, comments=excluded.comments, created_at=excluded.created_at, started_at=excluded.started_at,
     finished_at=excluded.finished_at, deleted_at=excluded.deleted_at, updated_at=excluded.updated_at,
-    check_in_minutes=excluded.check_in_minutes, synced_at=excluded.synced_at
+    check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start, synced_at=excluded.synced_at
   WHERE excluded.updated_at > tasks.updated_at`;
 
 async function putTasks(req: Request, env: Env) {
@@ -72,7 +73,7 @@ async function putTasks(req: Request, env: Env) {
     rows.push(t);
   }
   const results = rows.length
-    ? await env.DB.batch(rows.map((t) => env.DB.prepare(UPSERT).bind(t.id, t.title, t.estimated_minutes, t.actual_seconds, t.status, t.comments, t.created_at, t.started_at, t.finished_at, t.deleted_at, t.updated_at, t.check_in_minutes)))
+    ? await env.DB.batch(rows.map((t) => env.DB.prepare(UPSERT).bind(t.id, t.title, t.estimated_minutes, t.actual_seconds, t.status, t.comments, t.created_at, t.started_at, t.finished_at, t.deleted_at, t.updated_at, t.check_in_minutes, t.planned_start)))
     : [];
   return json({ applied: results.reduce((n, r) => n + (r.meta.changes > 0 ? 1 : 0), 0), now: new Date().toISOString() });
 }

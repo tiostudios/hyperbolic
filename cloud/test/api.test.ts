@@ -72,6 +72,15 @@ describe("sync", () => {
     for (const bad of [0, 121, 2.5, "10"]) expect((await put([row({ check_in_minutes: bad })])).status).toBe(400);
     expect((await put([row({ id: "c3", check_in_minutes: 1 }), row({ id: "c4", check_in_minutes: 120 })])).status).toBe(200);
   });
+  it("planned_start round-trips, defaults to null, and is validated", async () => {
+    await put([row({ id: "p1", planned_start: "2026-12-13T15:30:00.000Z" }), row({ id: "p2" })]);
+    const by = Object.fromEntries((await get()).tasks.map((t: any) => [t.id, t]));
+    expect(by.p1.planned_start).toBe("2026-12-13T15:30:00.000Z");
+    expect(by.p2.planned_start).toBeNull();
+    await put([row({ id: "p1", planned_start: null, updated_at: "2026-12-02T00:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "p1").planned_start).toBeNull();
+    for (const bad of ["15:30", "2026-12-13 15:30:00", 1765639800000, ""]) expect((await put([row({ planned_start: bad })])).status).toBe(400);
+  });
   it("400 on bad input", async () => {
     expect((await put([row({ status: "bogus" })])).status).toBe(400);
     expect((await put([row({ updated_at: "yesterday" })])).status).toBe(400);

@@ -8,6 +8,7 @@ import SQLite3
         case "migrate": try await migrate()
         case "sync": try await sync()
         case "migrate3": try await migrate3()
+        case "migrate4": try await migrate4()
         case "runs": try await runs()
         default: try await roundTrip()
         }
@@ -43,8 +44,8 @@ import SQLite3
         assert(q.count == 1 && q[0].id == "c")
 
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "3")
-        assert(scalar(h2, "SELECT count(*) FROM tasks WHERE check_in_minutes IS NULL") == "3", "v1 rows get the v3 column too")
+        assert(scalar(h2, "PRAGMA user_version") == "4")
+        assert(scalar(h2, "SELECT count(*) FROM tasks WHERE check_in_minutes IS NULL AND planned_start IS NULL") == "3", "v1 rows get the v3 and v4 columns too")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='a'") == "2026-01-01T10:20:00.000Z", "finished_at wins")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='b'") == "2026-01-02T10:01:00.000Z", "started_at next")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='c'") == "2026-01-03T10:00:00.000Z", "created_at last")
@@ -110,11 +111,11 @@ import SQLite3
 
         // wire format: nulls present as JSON null; check_in_minutes round-trips and may be absent from an old server
         let json = String(data: try JSONEncoder().encode(row("w", "u")), encoding: .utf8)!
-        assert(json.contains("\"started_at\":null") && json.contains("\"deleted_at\":null") && json.contains("\"check_in_minutes\":null"), json)
+        assert(json.contains("\"started_at\":null") && json.contains("\"deleted_at\":null") && json.contains("\"check_in_minutes\":null") && json.contains("\"planned_start\":null"), json)
         var ci = row("ci", "2026-06-01T00:00:00.000Z"); ci.check_in_minutes = 15
         let back = try JSONDecoder().decode(SyncRow.self, from: try JSONEncoder().encode(ci))
         assert(back == ci, "check_in_minutes survives JSON")
-        let old = try JSONDecoder().decode(SyncRow.self, from: Data(json.replacingOccurrences(of: ",\"check_in_minutes\":null", with: "").utf8))
+        let old = try JSONDecoder().decode(SyncRow.self, from: Data(json.replacingOccurrences(of: ",\"check_in_minutes\":null", with: "").replacingOccurrences(of: ",\"planned_start\":null", with: "").utf8))
         assert(old.check_in_minutes == nil, "missing key decodes as nil")
         try TaskStore.upsertRemote([ci])
         assert(field("ci", "check_in_minutes") == "15", "pulled check-in stored")
@@ -122,6 +123,29 @@ import SQLite3
         let dirtyCi = try TaskStore.fetchDirty().first { $0.id == "ci" }
         assert(dirtyCi?.check_in_minutes == 15, "pushed check-in read back")
         sqlite3_exec(h, "UPDATE tasks SET dirty=0 WHERE id='ci'", nil, nil, nil)
+
+        // planned_start: written by the app (ms UTC), read back into the queue, pushed, pulled, absent from an old client
+        let at = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let pq = try await TaskStore.createEntry(task: "pinned", estimatedMinutes: 30, isQueued: true, plannedStart: at)
+        assert(field(pq, "planned_start") == "2027-01-15T08:00:00.250Z", field(pq, "planned_start") ?? "nil")
+        let pqRow = try await TaskStore.fetchQueued().first { $0.id == pq }
+        assert(pqRow?.plannedStart == at, "queue reads the pin")
+        sqlite3_exec(h, "UPDATE tasks SET dirty=0 WHERE id='\(pq)'", nil, nil, nil)
+        let later = at.addingTimeInterval(1800)
+        try TaskStore.setPlannedStart(taskId: pq, later)
+        let pushedPin = try TaskStore.fetchDirty().first { $0.id == pq }?.planned_start
+        assert(dirty(pq) == "1" && pushedPin == "2027-01-15T08:30:00.250Z", "move is a dirty write that pushes the pin")
+        var ps = row("ps", "2026-06-01T00:00:00.000Z"); ps.status = "queued"; ps.planned_start = "2026-06-01T15:30:00.000Z"
+        let psBack = try JSONDecoder().decode(SyncRow.self, from: try JSONEncoder().encode(ps))
+        assert(psBack == ps, "planned_start survives JSON")
+        try TaskStore.upsertRemote([ps])
+        assert(field("ps", "planned_start") == "2026-06-01T15:30:00.000Z", "pulled pin stored")
+        ps.planned_start = nil; ps.updated_at = "2026-06-02T00:00:00.000Z"
+        try TaskStore.upsertRemote([ps])
+        assert(field("ps", "planned_start") == nil, "remote unpin lands")
+        let noPin = try JSONDecoder().decode(SyncRow.self, from: Data(#"{"id":"o","title":"t","estimated_minutes":1,"actual_seconds":0,"status":"queued","comments":"","created_at":"c","updated_at":"u"}"#.utf8))
+        assert(noPin.planned_start == nil, "missing key decodes as nil")
+        try TaskStore.clearDirty(try TaskStore.fetchDirty())
 
         // engine: push dirty, clear, pull, advance since
         nonisolated final class Fake: SyncTransport {
@@ -178,11 +202,42 @@ import SQLite3
         let running = try TaskStore.fetchRunning()
         assert(running.count == 1 && running[0].checkInMinutes == nil && running[0].estimatedMinutes == 30)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "3")
+        assert(scalar(h2, "PRAGMA user_version") == "4")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v3 migration must not re-upload rows")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='r'") == "2026-01-02T10:01:00.000Z")
         sqlite3_close(h2)
         print("v3 migration OK")
+    }
+
+    /// v3 database (current shipped schema) -> v4: planned_start added as NULL, rows untouched and not re-uploaded.
+    static func migrate4() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("v3-\(UUID().uuidString)/intervals.sqlite")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let h = rawOpen(url)
+        let v3 = """
+            CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, estimated_minutes INTEGER NOT NULL,
+              actual_seconds INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL CHECK(status IN ('queued','running','paused','done','not_done')),
+              comments TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, deleted_at TEXT,
+              updated_at TEXT NOT NULL DEFAULT '', dirty INTEGER NOT NULL DEFAULT 0, check_in_minutes INTEGER);
+            PRAGMA user_version = 3;
+            INSERT INTO tasks VALUES('q','later',60,0,'queued','note','2026-01-02T10:00:00Z',NULL,NULL,NULL,'2026-01-02T10:00:00.000Z',0,15);
+            """
+        assert(sqlite3_exec(h, v3, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(h)
+        TaskStore.dbURL = url
+        let q = try await TaskStore.fetchQueued()
+        assert(q.count == 1 && q[0].id == "q" && q[0].estimatedMinutes == 60 && q[0].plannedStart == nil)
+        let h2 = rawOpen(url)
+        assert(scalar(h2, "PRAGMA user_version") == "4")
+        assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v4 migration must not re-upload rows")
+        assert(scalar(h2, "SELECT check_in_minutes||comments||updated_at FROM tasks WHERE id='q'") == "15note2026-01-02T10:00:00.000Z", "row intact")
+        // migration ran once: reopening is a no-op (a second ALTER would fail)
+        sqlite3_close(h2)
+        let h3 = rawOpen(url)
+        assert(sqlite3_exec(h3, "SELECT planned_start FROM tasks", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(h3)
+        print("v4 migration OK")
     }
 
     /// The real IntervalTimerManager against a temp DB: every run change lands in the row, and the newest running row wins.
@@ -241,16 +296,29 @@ import SQLite3
         try await settle()
         assert(m.phase == .idle && field("C", "status") == "done")
 
-        // resume backdates the start by the time already worked, keeps the estimate, and pauses on Stop
-        let paused = try await TaskStore.fetchTodayEntries().first { $0.id == id }!
-        m.resume(paused)
-        let started = iso.date(from: field(id, "started_at")!)!
-        assert(near(Int(Date().timeIntervalSince(started)), paused.actualSeconds) && field(id, "estimated_minutes") == "60")
-        assert(near(m.totalSecondsRemaining, 3600 - paused.actualSeconds))
+        // Stop ends the task for the day: paused with its time, counted as not done, never re-adopted
+        m.taskName = "stop me"; m.durationMinutes = 30
+        m.start()
+        let sid = m.activeTaskId!
+        sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(300))' WHERE id='\(sid)'", nil, nil, nil)
+        m.syncRunning()
         m.cancel()
-        assert(m.phase == .idle && field(id, "status") == "paused" && near(Int(field(id, "actual_seconds")!)!, paused.actualSeconds))
+        assert(m.phase == .idle && field(sid, "status") == "paused" && near(Int(field(sid, "actual_seconds")!)!, 300))
         m.syncRunning()
         assert(m.phase == .idle, "a stopped run is not re-adopted")
+        try await settle()
+        assert(m.reviewedToday.contains { $0.id == sid && !$0.finished }, "stopped task counts as not done")
+
+        // drag pins a queued task: row and queue both carry it
+        m.addToQueue(name: "pin me", minutes: 30)
+        try await settle()
+        let pin = m.queue.first { $0.name == "pin me" }!
+        let when = Date(timeIntervalSince1970: 1_900_000_000)
+        m.plan(pin.id, at: when)
+        assert(field(pin.taskId!, "planned_start") == "2030-03-17T17:46:40.000Z" && m.queue.first { $0.id == pin.id }?.plannedStart == when)
+        m.refreshCompleted()
+        try await settle()
+        assert(m.queue.first { $0.taskId == pin.taskId }?.plannedStart == when, "pin survives a refresh from the DB")
         print("runs OK")
     }
 
@@ -268,14 +336,7 @@ import SQLite3
 
         try TaskStore.pauseEntry(taskId: q, actualSeconds: 90)
         let p = try await TaskStore.fetchTodayEntries()
-        assert(p[0].isPaused && p[0].actualSeconds == 90 && p[0].actualMinutes == 1 && p[0].remainingMinutes == 9)
-
-        try TaskStore.pauseEntry(taskId: q, actualSeconds: 90, comments: "parked note")
-        let c1 = try await TaskStore.fetchTodayEntries()[0].comments
-        assert(c1 == "parked note", "park keeps the review note")
-        try TaskStore.pauseEntry(taskId: q, actualSeconds: 90)
-        let c2 = try await TaskStore.fetchTodayEntries()[0].comments
-        assert(c2 == "parked note", "pause without a note keeps the old one")
+        assert(p[0].isPaused && p[0].actualSeconds == 90)
 
         try await TaskStore.updateEntry(taskId: q, actualSeconds: 600, finished: true, comments: "it's \"fine\"; DROP")
         let d = try await TaskStore.fetchTodayEntries()
@@ -300,7 +361,7 @@ import SQLite3
         sqlite3_open(TaskStore.dbURL.path, &h)
         var s: OpaquePointer?
         sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
-        assert(sqlite3_column_int(s, 0) == 3); sqlite3_finalize(s)
+        assert(sqlite3_column_int(s, 0) == 4); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "PRAGMA journal_mode", -1, &s, nil); sqlite3_step(s)
         assert(String(cString: sqlite3_column_text(s, 0)) == "wal"); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "SELECT deleted_at FROM tasks WHERE id=?", -1, &s, nil)

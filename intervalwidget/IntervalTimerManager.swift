@@ -16,12 +16,15 @@ struct QueueTask: Identifiable, Codable {
     var name: String
     var minutes: Int
     var taskId: String?
+    /// Pinned time on the day timeline; nil flows into the first free gap.
+    var plannedStart: Date?
 
-    init(id: UUID = UUID(), name: String, minutes: Int = 30, taskId: String? = nil) {
+    init(id: UUID = UUID(), name: String, minutes: Int = 30, taskId: String? = nil, plannedStart: Date? = nil) {
         self.id = id
         self.name = name
         self.minutes = minutes
         self.taskId = taskId
+        self.plannedStart = plannedStart
     }
 }
 
@@ -57,8 +60,6 @@ final class IntervalTimerManager {
 
     // Queue
     var queue: [QueueTask] = []
-    var newQueueName: String = ""
-    var newQueueMinutes: Int = 30
     /// Tiny confirmation after a quick add; clears itself.
     var addedNote: String? = nil
 
@@ -76,7 +77,7 @@ final class IntervalTimerManager {
     /// estimated_minutes (end = start + estimate) and check_in_minutes (beeps at start + k*checkIn).
     private var startedAt: Date? = nil
     private var endsAt: Date { (startedAt ?? Date()).addingTimeInterval(TimeInterval(estimatedTotalSeconds)) }
-    /// The bar measures the current block: it is full at blockStart (run start, or the last +30 / resume) and empties at endsAt.
+    /// The bar measures the current block: it is full at blockStart (run start, or the last +30) and empties at endsAt.
     /// In memory only; a relaunch or adopted run falls back to started_at.
     private var blockStart: Date? = nil
     private var checkInEvery = 600
@@ -86,7 +87,6 @@ final class IntervalTimerManager {
 
     // Review
     var reviewDidFinish: Bool = true
-    var reviewPark: Bool = false
     var reviewComment: String = ""
     var timedOut: Bool = true
     var isSaving: Bool = false
@@ -176,11 +176,10 @@ final class IntervalTimerManager {
 
     // MARK: - Stats (Today tab)
 
-    /// Entries that went through review, not the one running now.
+    /// Entries that ended today (a stopped one counts as not done), not the one running now.
     var reviewedToday: [HistoryEntry] {
-        completedToday.filter { !$0.isPaused && $0.id != activeTaskId && ($0.finished || $0.actualSeconds > 0) }
+        completedToday.filter { $0.id != activeTaskId && ($0.finished || $0.actualSeconds > 0) }
     }
-    var pausedToday: [HistoryEntry] { completedToday.filter { $0.isPaused } }
     var doneCount: Int { reviewedToday.filter(\.finished).count }
     var notDoneCount: Int { reviewedToday.count - doneCount }
     var focusedSeconds: Int { completedToday.filter { $0.id != activeTaskId }.reduce(0) { $0 + $1.actualSeconds } }
@@ -190,44 +189,36 @@ final class IntervalTimerManager {
         guard !r.isEmpty else { return nil }
         return r.reduce(0.0) { $0 + Double($1.actualSeconds) / 60 / Double($1.estimatedMinutes) } / Double(r.count)
     }
-    var plannedMinutes: Int {
-        queue.reduce(0) { $0 + $1.minutes } + pausedToday.reduce(0) { $0 + $1.remainingMinutes }
-    }
 
     // MARK: - Start
 
     func start() {
         UserDefaults.standard.set(durationMinutes, forKey: "lastDuration")
-        begin(name: taskName, minutes: durationMinutes, taskId: nil, prior: 0)
+        begin(name: taskName, minutes: durationMinutes, taskId: nil)
     }
 
     func startQueued(_ task: QueueTask) {
         guard phase == .idle else { return }
         queue.removeAll { $0.id == task.id }
-        begin(name: task.name, minutes: task.minutes, taskId: task.taskId, prior: 0)
+        begin(name: task.name, minutes: task.minutes, taskId: task.taskId)
     }
 
-    func resume(_ entry: HistoryEntry) {
-        begin(name: entry.task, minutes: entry.actualMinutes + max(entry.remainingMinutes, 5), taskId: entry.id, prior: entry.actualSeconds)
-    }
-
-    /// `minutes` is the whole estimate; `prior` seconds already worked backdate the start.
-    private func begin(name: String, minutes: Int, taskId: String?, prior: Int) {
+    private func begin(name: String, minutes: Int, taskId: String?) {
         guard phase == .idle, restored else { return }  // never a second running row
         beep("Hero")  // cheerful "you're on" cue
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
-        reviewComment = ""; reviewDidFinish = true; reviewPark = false; saveError = nil
+        reviewComment = ""; reviewDidFinish = true; saveError = nil
         do {
             _ = try TaskStore.startRun(id: taskId, title: title, estimatedMinutes: minutes,
-                                       startedAt: Date().addingTimeInterval(-TimeInterval(prior)), checkInMinutes: checkInMinutes)
+                                       startedAt: Date(), checkInMinutes: checkInMinutes)
         } catch {
             print("Task store start failed: \(error)")
             return
         }
         checkInMinutes = Self.defaultCheckIn
         syncRunning()
-        blockStart = Date()  // resume or fresh start: the bar begins full now
+        blockStart = Date()
     }
 
     // MARK: - Running
@@ -267,7 +258,6 @@ final class IntervalTimerManager {
         stopTicking()
         self.timedOut = timedOut
         reviewDidFinish = true
-        reviewPark = false
         phase = .review
     }
 
@@ -282,7 +272,7 @@ final class IntervalTimerManager {
         showRunning()
     }
 
-    /// Stop: parks the task in the queue as paused (Resume there).
+    /// Stop: the task is over for the day; it stays on the timeline as a not-done block at its real time.
     func cancel() {
         let secs = elapsed()
         stopTicking()
@@ -309,18 +299,13 @@ final class IntervalTimerManager {
 
         let pageId = activeTaskId
         let finished = reviewDidFinish
-        let park = reviewPark && !finished
         let comments = reviewComment
         let secs = actualSecondsWorked
 
         Task {
             do {
                 if let pageId {
-                    if park {
-                        try TaskStore.pauseEntry(taskId: pageId, actualSeconds: secs, comments: comments)
-                    } else {
-                        try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
-                    }
+                    try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
                 }
                 await MainActor.run {
                     self.isSaving = false
@@ -341,7 +326,6 @@ final class IntervalTimerManager {
     private func finishReview() {
         reviewComment = ""
         reviewDidFinish = true
-        reviewPark = false
         actualSecondsWorked = 0
         clearRun()
     }
@@ -350,17 +334,17 @@ final class IntervalTimerManager {
 
     /// Adds to the queue; returns false for an empty name. Works while a task runs.
     @discardableResult
-    func addToQueue(name raw: String, minutes: Int) -> Bool {
+    func addToQueue(name raw: String, minutes: Int, plannedStart: Date? = nil) -> Bool {
         let name = raw.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return false }
-        let task = QueueTask(name: name, minutes: minutes)
+        let task = QueueTask(name: name, minutes: minutes, plannedStart: plannedStart)
         let localId = task.id
         queue.append(task)
         flash("Added to queue · \(queue.count) waiting")
 
         Task {
             do {
-                let pageId = try await TaskStore.createEntry(task: name, estimatedMinutes: minutes, isQueued: true)
+                let pageId = try await TaskStore.createEntry(task: name, estimatedMinutes: minutes, isQueued: true, plannedStart: plannedStart)
                 await MainActor.run {
                     if let idx = self.queue.firstIndex(where: { $0.id == localId }) {
                         self.queue[idx].taskId = pageId
@@ -373,8 +357,15 @@ final class IntervalTimerManager {
         return true
     }
 
-    func addFromQueueField() {
-        if addToQueue(name: newQueueName, minutes: newQueueMinutes) { newQueueName = "" }
+    /// Pins a queued task to `start` (drag on the timeline). A task whose row is still being created is skipped.
+    func plan(_ id: UUID, at start: Date) {
+        guard let i = queue.firstIndex(where: { $0.id == id }), let taskId = queue[i].taskId else { return }
+        do {
+            try TaskStore.setPlannedStart(taskId: taskId, start)
+            queue[i].plannedStart = start
+        } catch {
+            print("Plan save failed: \(error)")
+        }
     }
 
     private func flash(_ text: String) {
@@ -412,10 +403,12 @@ final class IntervalTimerManager {
 
     /// The DB 'queued' rows are the source of truth (so a queue synced from another laptop shows up);
     /// keep rows still being created (no taskId yet) and skip the one that is running.
-    private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int)]) {
+    private func applyQueued(_ rows: [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?)]) {
         let existing = Dictionary(queue.compactMap { t in t.taskId.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         let fromDB = rows.filter { $0.id != activeTaskId }.map { r in
-            existing[r.id] ?? QueueTask(name: r.title, minutes: max(r.estimatedMinutes, 1), taskId: r.id)
+            var t = existing[r.id] ?? QueueTask(name: r.title, minutes: max(r.estimatedMinutes, 1), taskId: r.id)
+            t.plannedStart = r.plannedStart  // a pin moved on another laptop shows up here
+            return t
         }
         queue = fromDB + queue.filter { $0.taskId == nil }
     }
