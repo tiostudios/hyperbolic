@@ -52,7 +52,7 @@ private struct PillReadout: View {
     var body: some View {
         if timer.phase == .running {
             VStack(spacing: 6) {
-                SegmentBar(timer: timer, vertical: true, thickness: 16, length: 200)
+                SegmentBar(timer: timer, vertical: true, thickness: 16, length: 170)
                 Text(left)
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.9))
@@ -61,7 +61,7 @@ private struct PillReadout: View {
             .padding(.top, NotchLayout.flare + 8)
             .padding(.bottom, NotchLayout.flare + 18) // keep the time label clear of the bottom curve
             .padding(.horizontal, 4)
-            .offset(x: edge == .right ? -NotchLayout.flare / 2 : NotchLayout.flare / 2) // centre on the body, not the flare
+            .offset(x: (edge == .right ? -NotchLayout.flare / 2 : NotchLayout.flare / 2) + 4) // centre on the body, not the flare, then 4pt right to sit easy on the eye
         }
     }
 }
