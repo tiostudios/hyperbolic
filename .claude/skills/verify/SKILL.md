@@ -8,9 +8,10 @@ description: Checks that Interval Widget builds and its store and MCP server wor
 3. `cd mcp && npm test` → all pass, incl. run_sql rejects writes and HTTP rejects bad token.
 4. `grep -rn "ntn_\|secret_" --include=*.swift .` → no output (no Notion keys back in source).
 
-# Live checks (after installing to /Applications)
-1. Hyperbolic launches, notch pill appears on the right edge; hover unfolds it.
-2. Start a 1-min task, finish it, review "done": row appears in today's list.
-3. `sqlite3 -readonly ~/Library/Containers/tioocoo.intervalwidget/Data/Library/Application\ Support/IntervalWidget/intervals.sqlite "select title,status from tasks order by created_at desc limit 1;"` → that task, status done.
-4. `curl -s -o /dev/null -w "%{http_code}" -X POST https://timebox.tiostudios.com/mcp` → 401 (tunnel up, auth enforced).
-5. `curl -s -X POST "https://timebox.tiostudios.com/$(cat ~/.config/interval-mcp/token)/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` → lists list_tasks, day_summary, estimate_accuracy, get_queue, run_sql.
+# Live checks (after deploy / install)
+1. `curl -s https://timebox.tiostudios.com/health` → ok
+2. `curl -s -o /dev/null -w "%{http_code}" https://timebox.tiostudios.com/api/tasks` → 401
+3. `curl -s -H "Authorization: Bearer $(cat ~/.config/hyperbolic/sync-token)" "https://timebox.tiostudios.com/api/tasks?since=1970-01-01T00:00:00.000Z"` → JSON with tasks + now
+4. MCP: POST tools/list to `https://timebox.tiostudios.com/$(cat ~/.config/hyperbolic/sync-token)/mcp` → 5 tools
+5. Hyperbolic menu shows "Sync: OK" after setting the token; a task finished on the Mac appears in check 3 within ~1 min.
+6. Never relaunch the app while a task is running (duplicates incident 2026-12-13); after relaunch the running task must resume.

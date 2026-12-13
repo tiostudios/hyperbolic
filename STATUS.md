@@ -5,14 +5,11 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 ## Last good build
 - 06e1327 baseline (menu-bar timer, Notion sync, Notion key removed from source).
 
-## Running on this Mac (2026-12-13)
-- App: /Applications/Interval Widget.app (Release build of c0ed264). DB: ~/Library/Containers/tioocoo.intervalwidget/Data/Library/Application Support/IntervalWidget/intervals.sqlite
-- MCP server: LaunchAgent com.tiostudios.interval-mcp, 127.0.0.1:8766 (8765 was taken), token ~/.config/interval-mcp/token
-- Tunnel: Cloudflare tunnel "timebox" id 3c321a5c-f673-4c19-ac4f-2f858235cd0e (TIO Studios account), LaunchAgent com.tiostudios.timebox-tunnel, token ~/.config/interval-mcp/tunnel-token, ingress timebox.tiostudios.com -> 127.0.0.1:8766
-- Killed a stray `python -m http.server 8765` (running since 2026-11-16, user OK).
-
-- Public MCP: https://timebox.tiostudios.com (CNAME added 2026-12-13 via dashboard). Verified: no auth 401, wrong path 404, path secret and bearer both list 5 tools.
-- App renamed Hyperbolic (/Applications/Hyperbolic.app), bundle id unchanged. Icon: Notch Pill (01c751b).
+## Live (2026-12-13)
+- Cloud: Worker "hyperbolic" (version d5273ac3-d8f3-4ec2-8b8e-786d6c210cb8, last good) on custom domain https://timebox.tiostudios.com, D1 "hyperbolic" id 3061b863-f182-4c19-a4a9-16e3196235b4 (WEUR). Secret HYPERBOLIC_TOKEN; local copy ~/.config/hyperbolic/sync-token. Serves /api/tasks (sync) and /mcp (Grok, any MCP client).
+- Retired 2026-12-13: Cloudflare tunnel "timebox" (deleted), local HTTP MCP LaunchAgent (uninstalled). Old MCP token no longer valid.
+- Mac: /Applications/Hyperbolic.app (build of 5752be8+, pre-sync). Claude Code uses the local stdio MCP (mcp/) over the local SQLite.
+- Incident 2026-12-13: lead's app reinstalls killed a running task; app didn't restore it, user restarted → duplicate 'running' rows. Fix in feat/redesign (restore/orphan on launch). Rule: never restart the app while a task runs.
 
 ## In flight
 - Nothing. Next: user/Jeff click-through of the notch UI (hover, typing, launch at login).
