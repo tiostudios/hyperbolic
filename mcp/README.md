@@ -41,11 +41,60 @@ export INTERVAL_MCP_TOKEN=$(openssl rand -hex 32)   # required, server refuses t
 INTERVAL_MCP_PORT=8765 node dist/src/main.js --http  # port defaults to 8765
 ```
 
-Endpoint: `http://127.0.0.1:8765/mcp`, `Authorization: Bearer $INTERVAL_MCP_TOKEN` on every request.
-It binds `127.0.0.1` only. A cloud bot (for example xAI's remote MCP tool) cannot reach localhost, so you
-need a tunnel such as `cloudflared tunnel --url http://127.0.0.1:8765`. This repo does not set one up.
-Anyone with the tunnel URL and token can read your task history, so keep the token secret and rotate it if leaked.
-See `.env.example`; `.env` is gitignored and is not loaded automatically (`set -a; source .env; set +a`).
+Two equivalent ways to authenticate, same token:
+
+- Header: `POST http://127.0.0.1:8765/mcp` with `Authorization: Bearer $INTERVAL_MCP_TOKEN`.
+- URL: `POST http://127.0.0.1:8765/$INTERVAL_MCP_TOKEN/mcp`, no header needed.
+
+Anything else gets 401 (`/mcp` without a valid bearer) or 404 (any other path). Transport is Streamable HTTP only;
+SSE is not offered (deprecated in the MCP SDK, needs session state this stateless server avoids; xAI accepts Streamable HTTP).
+It binds `127.0.0.1` only and logs no request paths or tokens, so a tunnel must front it (below).
+`.env` is gitignored and not loaded automatically (`set -a; source .env; set +a`).
+
+## Always-on (macOS LaunchAgent)
+
+```sh
+sh mcp/scripts/install-agent.sh --dry-run   # preview, changes nothing
+sh mcp/scripts/install-agent.sh             # builds, creates token if missing, loads the agent
+sh mcp/scripts/uninstall-agent.sh           # add --purge to also delete the token
+```
+
+Label `com.tiostudios.interval-mcp`, starts at login, restarts on crash, logs to `~/Library/Logs/interval-mcp.log`.
+The token lives in `~/.config/interval-mcp/token` (chmod 600), generated if missing. It is read at start and never written to
+the plist or the repo. The plist points at this checkout's `dist/`, so re-run the install script if you move or rebuild from a different path.
+
+## Connect any AI
+
+1. Local (stdio): the client launches `node /ABS/PATH/mcp/dist/src/main.js` itself. No token, no network. See Client configs.
+2. Remote (HTTPS): put a Cloudflare Tunnel in front of the local port.
+
+   ```sh
+   cloudflared tunnel login
+   cloudflared tunnel create interval-mcp
+   cloudflared tunnel route dns interval-mcp intervals.example.com
+   cloudflared tunnel run --url http://127.0.0.1:8765 interval-mcp
+   ```
+
+   Use your own hostname instead of the placeholder `intervals.example.com`. (Quick throwaway test: `cloudflared tunnel --url http://127.0.0.1:8765`.)
+
+3. Pick the form your client supports:
+
+   | Client has | Use |
+   |---|---|
+   | A header or "authorization" field (xAI API remote MCP, Claude Code, most SDKs) | URL `https://intervals.example.com/mcp` + `Authorization: Bearer <token>` |
+   | URL only (grok.com custom connector, claude.ai) | URL `https://intervals.example.com/<token>/mcp` |
+
+   Prefer the header form when you can: URLs end up in browser history, proxy logs and the client's own logs. Treat the URL form as a password.
+   Cloudflare sees the path either way, since it terminates TLS.
+
+4. Rotate the token (do this if it leaks):
+
+   ```sh
+   openssl rand -hex 32 > ~/.config/interval-mcp/token && chmod 600 ~/.config/interval-mcp/token
+   launchctl kickstart -k gui/$(id -u)/com.tiostudios.interval-mcp
+   ```
+
+   Then update every client. The old token stops working immediately. Without the LaunchAgent, restart the server with the new `INTERVAL_MCP_TOKEN`.
 
 ## Client configs
 
@@ -83,7 +132,7 @@ Generic MCP client over HTTP:
   "mcpServers": {
     "interval": {
       "type": "http",
-      "url": "https://YOUR-TUNNEL.example.com/mcp",
+      "url": "https://intervals.example.com/mcp",
       "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
@@ -99,7 +148,7 @@ xAI API remote MCP tool (verify against current xAI docs, this shape is from mem
   "tools": [
     {
       "type": "mcp",
-      "server_url": "https://YOUR-TUNNEL.example.com/mcp",
+      "server_url": "https://intervals.example.com/mcp",
       "server_label": "interval",
       "authorization": "Bearer YOUR_TOKEN"
     }
