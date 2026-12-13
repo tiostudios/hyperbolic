@@ -79,7 +79,9 @@ final class NotchController {
         guard let panel, let screen = NSScreen.screens.first else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
-        panel.setFrame(NSRect(x: x, y: screen.frame.midY - s.height / 2, width: s.width, height: s.height), display: true)
+        // Centre sits ~62% up the screen (user asked for it higher), never under the menu bar.
+        let y = min(screen.frame.minY + screen.frame.height * 0.62 - s.height / 2, screen.visibleFrame.maxY - s.height)
+        panel.setFrame(NSRect(x: x, y: y, width: s.width, height: s.height), display: true)
     }
 
     // MARK: Hover
