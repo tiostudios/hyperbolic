@@ -16,6 +16,10 @@ final class NotchController {
     var edge: NotchEdge {
         didSet { UserDefaults.standard.set(edge.rawValue, forKey: "notchEdge"); reposition() }
     }
+    /// "follow" (default), "main" or a CGDirectDisplayID.
+    var screenPref: String {
+        didSet { UserDefaults.standard.set(screenPref, forKey: "notch.screen"); reposition(); updateFullScreen() }
+    }
     /// The user's Show/Hide toggle.
     var isShown = true { didSet { applyVisibility() } }
     private var coveredByFullScreen = false { didSet { applyVisibility() } }
@@ -28,12 +32,15 @@ final class NotchController {
     @ObservationIgnored private var insideTicks = 0
     @ObservationIgnored private var outsideTicks = 0
     @ObservationIgnored private var ticks = 0
+    @ObservationIgnored private var followID: UInt32?
+    @ObservationIgnored private var dwell = ScreenDwell()
     @ObservationIgnored private var lastMode: NotchMode = .open
 
     init(timer: IntervalTimerManager, sync: SyncClient) {
         self.timer = timer
         self.sync = sync
         edge = NotchEdge(rawValue: UserDefaults.standard.string(forKey: "notchEdge") ?? "") ?? .right
+        screenPref = UserDefaults.standard.string(forKey: "notch.screen") ?? ScreenChoice.follow
         // App.init runs before NSApplication is fully up.
         DispatchQueue.main.async { [self] in start() }
     }
@@ -86,8 +93,27 @@ final class NotchController {
         return NSRect(x: x, y: f.maxY - s.height, width: s.width, height: s.height)
     }
 
+    private static func displayID(_ s: NSScreen) -> UInt32? { (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
+
+    private func currentScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        guard let id = ScreenChoice.pick(pref: screenPref, followID: followID, ids: screens.compactMap(Self.displayID)) else { return nil }
+        return screens.first { Self.displayID($0) == id }
+    }
+
+    /// Follow mode: move once the pointer has stayed on another display. Not while a text field has the keyboard or a mouse button is down (drag, resize).
+    private func followMouse(_ panel: NotchPanel) {
+        guard screenPref == ScreenChoice.follow else { return }
+        let over = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }.flatMap(Self.displayID)
+        guard let id = dwell.update(over, now: ProcessInfo.processInfo.systemUptime), id != followID,
+              !panel.isKeyWindow, NSEvent.pressedMouseButtons == 0 else { return }
+        followID = id
+        reposition()
+        updateFullScreen()
+    }
+
     private func reposition() {
-        guard let panel, let screen = NSScreen.screens.first else { return }
+        guard let panel, let screen = currentScreen() else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
         // Top of the notch sits 80pt under the menu bar (user: near top right, a bit lower).
@@ -101,6 +127,7 @@ final class NotchController {
         guard let panel, panel.isVisible else { return }
         ticks += 1
         if ticks % 20 == 0 { updateFullScreen() }
+        followMouse(panel)
 
         let m = mode
         if m != lastMode {
@@ -142,7 +169,7 @@ final class NotchController {
     // MARK: Visibility
 
     private func updateFullScreen() {
-        coveredByFullScreen = FullScreenDetector.isFullScreenAppFrontmost(on: NSScreen.screens.first)
+        coveredByFullScreen = FullScreenDetector.isFullScreenAppFrontmost(on: currentScreen())
     }
 
     private func applyVisibility() {

@@ -397,6 +397,17 @@ struct SettingsView: View {
                 get: { controller.edge == .left },
                 set: { controller.edge = $0 ? .left : .right }
             ))
+            HStack {
+                Text("Show on").font(.system(size: 12))
+                Spacer(minLength: 0)
+                Picker("", selection: $controller.screenPref) {
+                    Text("Follow the mouse").tag(ScreenChoice.follow)
+                    Text("Main display").tag(ScreenChoice.main)
+                    ForEach(NSScreen.screens, id: \.self) { s in
+                        if let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber { Text(s.localizedName).tag(id.stringValue) }
+                    }
+                }.labelsHidden().frame(width: 150)
+            }
             soundsSection
             Spacer(minLength: 0)
             Action(title: "Quit") { NSApplication.shared.terminate(nil) }

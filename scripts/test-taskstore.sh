@@ -11,3 +11,6 @@ for mode in roundtrip migrate migrate3 migrate4 migrate5 sync runs live; do "$ou
 dl=$(mktemp -d)
 swiftc -parse-as-library -Onone -module-name daylayout scripts/test-daylayout.swift intervalwidget/DayLayout.swift -o "$dl/t" 2>&1
 "$dl/t"
+sc=$(mktemp -d)
+swiftc -parse-as-library -Onone -module-name screenchoice scripts/test-screenchoice.swift intervalwidget/Notch/ScreenChoice.swift -o "$sc/t" 2>&1
+"$sc/t"
