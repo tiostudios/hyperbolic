@@ -36,7 +36,8 @@ enum NotchLayout {
 enum NotchTheme {
     static let accent = Color(red: 0.30, green: 0.88, blue: 0.62)
     static let card = Color(red: 10 / 255, green: 10 / 255, blue: 10 / 255)
-    static let cardStroke = Color.white.opacity(0.08)
+    static let dim = Color.white.opacity(0.55)
+    static let cardStroke = Color.white.opacity(0.10)
 }
 
 extension EnvironmentValues {

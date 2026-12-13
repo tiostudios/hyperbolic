@@ -76,7 +76,7 @@ final class NotchController {
     }
 
     private func reposition() {
-        guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let panel, let screen = NSScreen.screens.first else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
         panel.setFrame(NSRect(x: x, y: screen.frame.midY - s.height / 2, width: s.width, height: s.height), display: true)
@@ -117,7 +117,7 @@ final class NotchController {
     // MARK: Visibility
 
     private func updateFullScreen() {
-        coveredByFullScreen = FullScreenDetector.isFullScreenAppFrontmost(on: NSScreen.main)
+        coveredByFullScreen = FullScreenDetector.isFullScreenAppFrontmost(on: NSScreen.screens.first)
     }
 
     private func applyVisibility() {

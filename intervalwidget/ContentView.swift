@@ -71,7 +71,7 @@ struct TabBar: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .foregroundStyle(selected == tab ? NotchTheme.accent : Color.secondary)
+                    .foregroundStyle(selected == tab ? NotchTheme.accent : NotchTheme.dim)
                     .background(selected == tab ? NotchTheme.accent.opacity(0.08) : Color.clear)
                     .contentShape(Rectangle())
                 }
@@ -80,6 +80,7 @@ struct TabBar: View {
             }
         }
         .background(NotchTheme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -132,18 +133,19 @@ struct NowIdleView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Task")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(NotchTheme.dim)
                 TextField("What are you working on? (optional)", text: $timerManager.taskName)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .padding(8)
                     .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
             }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("Duration")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(NotchTheme.dim)
                 HStack(spacing: 8) {
                     Picker("", selection: $timerManager.intervalCount) {
                         ForEach(intervalCounts, id: \.self) { n in
@@ -205,7 +207,7 @@ struct NowRunningView: View {
                 Text(timerManager.taskName.isEmpty ? "In progress…" : timerManager.taskName)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
-                    .foregroundStyle(timerManager.taskName.isEmpty ? .secondary : .primary)
+                    .foregroundStyle(timerManager.taskName.isEmpty ? NotchTheme.dim : Color.white)
                 Spacer()
                 Text("\(timerManager.intervalsCompleted + 1)/\(timerManager.totalIntervals)")
                     .font(.system(size: 11, weight: .medium))
@@ -225,10 +227,10 @@ struct NowRunningView: View {
             VStack(spacing: 4) {
                 HStack {
                     Text("Total remaining")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
                     Spacer()
                     Text(timerManager.formattedTotalRemaining)
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(NotchTheme.dim)
                 }
                 ThinProgressBar(progress: timerManager.overallProgress, color: NotchTheme.accent)
             }
@@ -237,10 +239,11 @@ struct NowRunningView: View {
                 Button { timerManager.cancel() } label: {
                     Text("Cancel")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NotchTheme.dim)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -285,7 +288,7 @@ struct NowReviewView: View {
                     if !timerManager.taskName.isEmpty {
                         Text(timerManager.taskName)
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(NotchTheme.dim)
                             .lineLimit(1)
                     }
                 }
@@ -327,7 +330,7 @@ struct NowReviewView: View {
 
             HStack {
                 Text("Finished?")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(NotchTheme.dim)
                 Spacer()
                 Picker("", selection: $timerManager.reviewDidFinish) {
                     Text("Yes").tag(true)
@@ -343,6 +346,7 @@ struct NowReviewView: View {
                 .font(.system(size: 12))
                 .padding(8)
                 .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
 
             if let error = timerManager.saveError {
                 Text(error).font(.system(size: 10)).foregroundStyle(Color.red)
@@ -352,10 +356,11 @@ struct NowReviewView: View {
                 Button { timerManager.skipReview() } label: {
                     Text("Skip")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NotchTheme.dim)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -441,7 +446,7 @@ struct QueueView: View {
                         .font(.system(size: 18))
                         .foregroundStyle(
                             timerManager.newQueueName.trimmingCharacters(in: .whitespaces).isEmpty
-                                ? Color.secondary.opacity(0.3)
+                                ? NotchTheme.dim.opacity(0.3)
                                 : NotchTheme.accent
                         )
                 }
@@ -455,7 +460,7 @@ struct QueueView: View {
                 HStack {
                     Spacer()
                     Text("\(timerManager.newQueueEstimate) × \(timerManager.intervalDurationMinutes) min = \(timerManager.newQueueEstimate * timerManager.intervalDurationMinutes) min")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6)
@@ -502,7 +507,7 @@ struct QueueView: View {
                         HStack {
                             Text("COMPLETED TODAY")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary.opacity(0.6))
+                                .foregroundStyle(NotchTheme.dim.opacity(0.6))
                             VStack { Divider() }
                         }
                         .padding(.top, timerManager.queue.isEmpty && timerManager.pausedToday.isEmpty ? 0 : 8)
@@ -524,10 +529,10 @@ struct QueueView: View {
                         VStack(spacing: 6) {
                             Image(systemName: "tray")
                                 .font(.system(size: 22))
-                                .foregroundStyle(.secondary.opacity(0.4))
+                                .foregroundStyle(NotchTheme.dim.opacity(0.4))
                             Text("Brain dump your tasks here")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(NotchTheme.dim)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
@@ -578,13 +583,13 @@ struct QueueRow: View {
                         .lineLimit(isExpanded ? nil : 1)
                     Text("\(task.estimateIntervals)× · \(task.estimateIntervals * intervalDurationMinutes) min")
                         .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NotchTheme.dim)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9))
-                    .foregroundStyle(.secondary.opacity(0.5))
+                    .foregroundStyle(NotchTheme.dim.opacity(0.5))
             }
             .contentShape(Rectangle())
             .onTapGesture { onTap() }
@@ -630,6 +635,7 @@ struct QueueRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
     }
 }
 
@@ -665,12 +671,12 @@ struct PausedRow: View {
                         if entry.actualSeconds > 0 {
                             Text("· \(formatWorked(entry.actualSeconds)) done")
                                 .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(NotchTheme.dim)
                         }
                         if entry.remainingMinutes > 0 {
                             Text("· \(entry.remainingMinutes)m left")
                                 .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(NotchTheme.dim)
                         }
                     }
                 }
@@ -678,7 +684,7 @@ struct PausedRow: View {
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9))
-                    .foregroundStyle(.secondary.opacity(0.5))
+                    .foregroundStyle(NotchTheme.dim.opacity(0.5))
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -724,6 +730,7 @@ struct PausedRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
     }
 }
 
@@ -764,10 +771,10 @@ struct CompletedRow: View {
                         .lineLimit(isExpanded ? nil : 1)
                     HStack(spacing: 4) {
                         Text(timeString)
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
-                        Text("·").foregroundStyle(.secondary.opacity(0.5))
+                            .font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
+                        Text("·").foregroundStyle(NotchTheme.dim.opacity(0.5))
                         Text("\(formatWorked(entry.actualSeconds)) worked")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .font(.system(size: 10)).foregroundStyle(NotchTheme.dim)
                         if !entry.finished && entry.remainingMinutes > 0 {
                             Text("· \(entry.remainingMinutes)m left")
                                 .font(.system(size: 10)).foregroundStyle(Color.orange)
@@ -775,7 +782,7 @@ struct CompletedRow: View {
                         if !entry.comments.isEmpty {
                             Image(systemName: "bubble.left")
                                 .font(.system(size: 8))
-                                .foregroundStyle(.secondary.opacity(0.4))
+                                .foregroundStyle(NotchTheme.dim.opacity(0.4))
                         }
                     }
                 }
@@ -792,7 +799,7 @@ struct CompletedRow: View {
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9))
-                    .foregroundStyle(.secondary.opacity(0.5))
+                    .foregroundStyle(NotchTheme.dim.opacity(0.5))
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -805,7 +812,7 @@ struct CompletedRow: View {
                 if !entry.comments.isEmpty {
                     Text(entry.comments)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NotchTheme.dim)
                         .padding(.bottom, 6)
                 }
 
@@ -847,7 +854,7 @@ struct CompletedRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -911,7 +918,7 @@ struct StatPill: View {
                 .foregroundStyle(color)
             Text(label)
                 .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NotchTheme.dim)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
