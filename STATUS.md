@@ -6,9 +6,9 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - 06e1327 baseline (menu-bar timer, Notion sync, Notion key removed from source).
 
 ## Live (2026-12-13)
-- Cloud: Worker "hyperbolic" (version 00da56dd-556d-497c-91c2-dc69e271a9f3, last good; D1 migrations 0001-0005) on custom domain https://timebox.tiostudios.com, D1 "hyperbolic" id 3061b863-f182-4c19-a4a9-16e3196235b4 (WEUR). Secret HYPERBOLIC_TOKEN; local copy ~/.config/hyperbolic/sync-token, also 1Password Alabasta Vault "Hyperbolic sync token". Serves /api/tasks (sync) and /mcp (Grok, any MCP client).
+- Cloud: Worker "hyperbolic" (version dcc3d72b-23fc-4d0a-a25d-f05eac8622e2, last good; D1 migrations 0001-0005; Durable Object LiveHub (migration v1, never edit) serves /live push; MCP has write tools (add/move/update/delete_task, queued only)) on custom domain https://timebox.tiostudios.com, D1 "hyperbolic" id 3061b863-f182-4c19-a4a9-16e3196235b4 (WEUR). Secret HYPERBOLIC_TOKEN; local copy ~/.config/hyperbolic/sync-token, also 1Password Alabasta Vault "Hyperbolic sync token". Serves /api/tasks (sync) and /mcp (Grok, any MCP client).
 - Retired 2026-12-13: Cloudflare tunnel "timebox" (deleted), local HTTP MCP LaunchAgent (uninstalled). Old MCP token no longer valid.
-- Mac: /Applications/Hyperbolic.app (build of 5752be8+, pre-sync). Claude Code uses the local stdio MCP (mcp/) over the local SQLite.
+- Mac: /Applications/Hyperbolic.app (latest main). Claude Code uses the remote MCP (http, user scope).
 - Incident 2026-12-13: lead's app reinstalls killed a running task; app didn't restore it, user restarted → duplicate 'running' rows. Fix in feat/redesign (restore/orphan on launch). Rule: never restart the app while a task runs.
 
 ## In flight
