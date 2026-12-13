@@ -247,13 +247,13 @@ final class IntervalTimerManager {
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
         if totalSecondsRemaining == 0 { timeIsUp(); return }
         if now >= nextCheckInAt { // just the sound; the marks on the bar are the only visual
-            beep()
+            beep("Ping")
             nextCheckInAt = now.addingTimeInterval(TimeInterval(checkInEvery))
         }
     }
 
     private func timeIsUp() {
-        beep()
+        beep("Hero")
         enterReview(timedOut: true)
     }
 
@@ -450,5 +450,6 @@ final class IntervalTimerManager {
 
     private func stopTicking() { ticker?.invalidate(); ticker = nil }
 
-    private func beep() { NSSound(named: "Glass")?.play() }
+    // "Glass" was too quiet to notice; louder system sounds at full sound volume.
+    private func beep(_ name: String) { let s = NSSound(named: name); s?.volume = 1; s?.play() }
 }
