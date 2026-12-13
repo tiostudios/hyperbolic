@@ -8,6 +8,7 @@
 import Foundation
 import AppKit
 import Observation
+import CoreAudio
 
 // MARK: - Queue Task
 
@@ -205,7 +206,7 @@ final class IntervalTimerManager {
 
     private func begin(name: String, minutes: Int, taskId: String?) {
         guard phase == .idle, restored else { return }  // never a second running row
-        beep("Hero")  // cheerful "you're on" cue
+        beep("start", "Hero")  // cheerful "you're on" cue
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
         reviewComment = ""; reviewDidFinish = true; saveError = nil
@@ -242,12 +243,12 @@ final class IntervalTimerManager {
         if marksLeft > checkInsDone { checkInsDone = marksLeft } // +30 added marks ahead
         if marksLeft < checkInsDone { // passed a mark: just the sound, the marks are the only visual
             checkInsDone = marksLeft
-            beep("Ping")
+            beep("checkin", "Ping")
         }
     }
 
     private func timeIsUp() {
-        beep("Sosumi")
+        beep("timeup", "Sosumi")
         enterReview(timedOut: true)
     }
 
@@ -425,5 +426,37 @@ final class IntervalTimerManager {
     private func stopTicking() { ticker?.invalidate(); ticker = nil }
 
     // "Glass" was too quiet to notice; louder system sounds at full sound volume.
-    private func beep(_ name: String) { let s = NSSound(named: name); s?.volume = 1; s?.play() }
+    private func beep(_ kind: String, _ fallback: String) { SoundPrefs.play(SoundPrefs.name(kind, fallback)) }
+}
+
+
+/// Sound choices live in UserDefaults (sound.start / sound.checkin / sound.timeup, sound.volume 0...1).
+/// Volume is relative to the system output volume; macOS apps cannot exceed it or play while muted.
+enum SoundPrefs {
+    static let none = "None"
+    static let available: [String] = [none] + ((try? FileManager.default.contentsOfDirectory(atPath: "/System/Library/Sounds")) ?? [])
+        .filter { $0.hasSuffix(".aiff") }.map { String($0.dropLast(5)) }.sorted()
+
+    static func name(_ kind: String, _ fallback: String) -> String {
+        UserDefaults.standard.string(forKey: "sound.\(kind)") ?? fallback
+    }
+
+    static var volume: Float {
+        UserDefaults.standard.object(forKey: "sound.volume") == nil ? 1 : UserDefaults.standard.float(forKey: "sound.volume")
+    }
+
+    static func play(_ name: String) {
+        guard name != none, let s = NSSound(named: name) else { return }
+        s.volume = volume
+        s.play()
+    }
+
+    static var systemMuted: Bool {
+        var dev = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &dev) == noErr else { return false }
+        var mute: UInt32 = 0; size = UInt32(MemoryLayout<UInt32>.size)
+        addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &mute) == noErr && mute != 0
+    }
 }

@@ -7,6 +7,7 @@
 
 import SwiftUI
 import ServiceManagement
+import Combine
 
 // MARK: - Root
 
@@ -397,6 +398,8 @@ struct SettingsView: View {
     let sync: SyncClient
     @Bindable var controller: NotchController
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var muted = SoundPrefs.systemMuted
+    @AppStorage("sound.volume") private var volume = 1.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -417,10 +420,51 @@ struct SettingsView: View {
                 get: { controller.edge == .left },
                 set: { controller.edge = $0 ? .left : .right }
             ))
+            soundsSection
             Spacer(minLength: 0)
             Action(title: "Quit") { NSApplication.shared.terminate(nil) }
         }
         .toggleStyle(.checkbox).font(.system(size: 13))
         .padding(16)
+    }
+
+    @ViewBuilder private var soundsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            caption("Sounds")
+            soundRow("Start", "start", "Hero")
+            soundRow("Check-in", "checkin", "Ping")
+            soundRow("Time's up", "timeup", "Sosumi")
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.wave.2").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
+                Slider(value: $volume, in: 0...1)
+                Text("\(Int(volume * 100))%").font(.system(size: 11)).foregroundStyle(NotchTheme.dim).frame(width: 34, alignment: .trailing)
+            }
+            Text("Relative to your Mac's output volume").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
+            if muted { Text("Mac sound is muted").font(.system(size: 11)).foregroundStyle(.orange) }
+        }
+        .onAppear { muted = SoundPrefs.systemMuted }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in muted = SoundPrefs.systemMuted }
+    }
+
+    private func soundRow(_ title: String, _ kind: String, _ fallback: String) -> some View {
+        let sel = Binding(get: { SoundPrefs.name(kind, fallback) }, set: { UserDefaults.standard.set($0, forKey: "sound.\(kind)") })
+        return HStack(spacing: 6) {
+            Text(title).font(.system(size: 12))
+            Spacer(minLength: 0)
+            SoundPicker(selection: sel)
+            Button { SoundPrefs.play(sel.wrappedValue) } label: { Image(systemName: "play.fill").font(.system(size: 10)) }
+                .buttonStyle(.borderless).help("Preview")
+        }
+    }
+}
+
+private struct SoundPicker: View {
+    @Binding var selection: String
+    @State private var current = ""
+    var body: some View {
+        Picker("", selection: $current) { ForEach(SoundPrefs.available, id: \.self) { Text($0).tag($0) } }
+            .labelsHidden().frame(width: 120)
+            .onAppear { current = selection }
+            .onChange(of: current) { _, v in selection = v }
     }
 }
