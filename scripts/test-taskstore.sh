@@ -3,11 +3,11 @@
 set -e
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift intervalwidget/IntervalTimerManager.swift intervalwidget/DayLayout.swift "$out/src/"
+mkdir "$out/src" && cp scripts/test-taskstore.swift "$out/src/test.swift" && cp intervalwidget/TaskStore.swift intervalwidget/SyncClient.swift intervalwidget/LiveChannel.swift intervalwidget/IntervalTimerManager.swift intervalwidget/DayLayout.swift "$out/src/"
 swiftc -parse-as-library -Onone -module-name intervalwidget -default-isolation MainActor \
   -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances \
   "$out/src"/*.swift -o "$out/t" 2>&1
-for mode in roundtrip migrate migrate3 migrate4 migrate5 sync runs; do "$out/t" $mode; done
+for mode in roundtrip migrate migrate3 migrate4 migrate5 sync runs live; do "$out/t" $mode; done
 dl=$(mktemp -d)
 swiftc -parse-as-library -Onone -module-name daylayout scripts/test-daylayout.swift intervalwidget/DayLayout.swift -o "$dl/t" 2>&1
 "$dl/t"

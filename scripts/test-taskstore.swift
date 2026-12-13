@@ -11,6 +11,7 @@ import SQLite3
         case "migrate4": try await migrate4()
         case "migrate5": try await migrate5()
         case "runs": try await runs()
+        case "live": live()
         default: try await roundTrip()
         }
     }
@@ -444,5 +445,14 @@ import SQLite3
         sqlite3_bind_text(s, 1, q, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)); sqlite3_step(s)
         assert(sqlite3_column_text(s, 0) != nil, "soft delete keeps row")
         print("TaskStore round-trip OK")
+    }
+
+    static func live() {
+        let seq = (0..<7).map { LiveChannel.delay(attempt: $0) }
+        assert(seq == [1, 2, 5, 10, 30, 30, 30].map { Duration.seconds($0) }, "backoff 1,2,5,10,30 then stays at 30")
+        assert(LiveChannel.liveURL("https://timebox.tiostudios.com")?.absoluteString == "wss://timebox.tiostudios.com/live", "https -> wss")
+        assert(LiveChannel.liveURL("http://localhost:8787/")?.absoluteString == "ws://localhost:8787/live", "http -> ws")
+        assert(LiveChannel.liveURL("") == nil, "empty -> nil")
+        print("live ok")
     }
 }

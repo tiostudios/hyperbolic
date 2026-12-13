@@ -105,8 +105,13 @@ final class SyncClient {
     var status = "never"
     /// Called after a pull so the manager can refresh today/queue.
     var onPulled: (() -> Void)?
+    let live = LiveChannel()
+    /// "ok 14:52 · live"
+    var line: String { live.isLive ? status + " · live" : status }
 
     private var running = false
+    /// A sync was requested while one ran; run once more so a mid-sync remote change is not missed.
+    private var rerun = false
     private var lastStart = Date.distantPast
     private var debounce: Task<Void, Never>?
     private var timer: Timer?
@@ -118,11 +123,13 @@ final class SyncClient {
             Task { @MainActor in await self?.syncNow() }
         }
         Task { await syncNow() }
+        live.onChanged = { [weak self] in self?.scheduleSoon(after: .milliseconds(300)) }
+        live.start()
     }
 
-    private func scheduleSoon() {
+    private func scheduleSoon(after delay: Duration = .seconds(2)) {
         debounce?.cancel()
-        debounce = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { await syncNow() } }
+        debounce = Task { try? await Task.sleep(for: delay); if !Task.isCancelled { await syncNow() } }
     }
 
     /// Notch opened: pull now unless a sync started in the last 5 s.
@@ -132,7 +139,7 @@ final class SyncClient {
     }
 
     func syncNow() async {
-        guard !running else { return }
+        guard !running else { rerun = true; return }
         guard let token = SyncSettings.token, !token.isEmpty, let base = URL(string: SyncSettings.serverURL) else { return }
         running = true; defer { running = false }
         lastStart = .now
@@ -145,5 +152,6 @@ final class SyncClient {
         } catch {
             status = "error: \(error.localizedDescription)"
         }
+        if rerun { rerun = false; Task { await syncNow() } }
     }
 }

@@ -39,9 +39,9 @@ struct intervalwidgetApp: App {
                 }
             ))
             Divider()
-            Button("Sync: \(sync.status)") {}.disabled(true)
+            Button("Sync: \(sync.line)") {}.disabled(true)
             Button("Sync now") { Task { await sync.syncNow() } }
-            Button("Set sync token…") { if SyncTokenPrompt.show() { Task { await sync.syncNow() } } }
+            Button("Set sync token…") { if SyncTokenPrompt.show() { Task { await sync.syncNow() }; sync.live.reconnect() } }
             Divider()
             Button("Quit") { NSApplication.shared.terminate(nil) }
         } label: {

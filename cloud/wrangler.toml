@@ -11,3 +11,11 @@ binding = "DB"
 database_name = "hyperbolic"
 database_id = "3061b863-f182-4c19-a4a9-16e3196235b4"
 migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveHub"]

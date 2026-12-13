@@ -378,7 +378,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             caption("Settings")
-            Text("Sync: \(sync.status)").font(.system(size: 12)).foregroundStyle(NotchTheme.dim).lineLimit(2)
+            Text("Sync: \(sync.line)").font(.system(size: 12)).foregroundStyle(NotchTheme.dim).lineLimit(2)
             HStack(spacing: 8) {
                 Action(title: "Sync now") { Task { await sync.syncNow() } }
                 Action(title: "Set sync token") { if SyncTokenPrompt.show() { Task { await sync.syncNow() } } }

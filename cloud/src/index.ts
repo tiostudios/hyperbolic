@@ -1,7 +1,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { STATUSES, createServer } from "./tools";
+import { type LiveHub, live, notifyChanged } from "./live";
 
-export interface Env { DB: D1Database; HYPERBOLIC_TOKEN: string }
+export { LiveHub } from "./live";
+
+export interface Env { DB: D1Database; HYPERBOLIC_TOKEN: string; LIVE: DurableObjectNamespace<LiveHub> }
 
 const MAX_ROWS = 500;
 const MAX_BODY = 2_000_000;
@@ -76,7 +79,9 @@ async function putTasks(req: Request, env: Env) {
   const results = rows.length
     ? await env.DB.batch(rows.map((t) => env.DB.prepare(UPSERT).bind(t.id, t.title, t.estimated_minutes, t.actual_seconds, t.status, t.comments, t.created_at, t.started_at, t.finished_at, t.deleted_at, t.updated_at, t.check_in_minutes, t.planned_start, t.planned_minutes)))
     : [];
-  return json({ applied: results.reduce((n, r) => n + (r.meta.changes > 0 ? 1 : 0), 0), now: new Date().toISOString() });
+  const applied = results.reduce((n, r) => n + (r.meta.changes > 0 ? 1 : 0), 0);
+  if (applied) await notifyChanged(env);
+  return json({ applied, now: new Date().toISOString() });
 }
 
 async function getTasks(url: URL, env: Env) {
@@ -111,6 +116,7 @@ export default {
     try {
       if (path === "/api/tasks" && req.method === "GET") return await getTasks(url, env);
       if (path === "/api/tasks" && req.method === "PUT") return await putTasks(req, env);
+      if (path === "/live" && headerOk) return await live(req, env);
       if (path.endsWith("/mcp") && (path === "/mcp" ? headerOk : pathOk)) return await mcp(req, env);
     } catch {
       return json({ error: "internal error" }, 500);

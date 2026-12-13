@@ -29,6 +29,8 @@ Rules, enforced by the server:
 4. Every write stamps `updated_at` with server time (or 1 ms past the stored value if that is later), so it wins last-write-wins and every laptop pulls it.
 
 The app enforces the same rules for itself. After every pull and on open it moves pinned queued tasks that sit in the past or on a running or finished block to just after it (rounded up to 5 min), cascading the pins behind them. It never writes a finished or running row. A dragged block can't be dropped before that point either.
+- `POST /mcp` (bearer header) or `POST /<token>/mcp` (for connector UIs with no header field). Tools: `list_tasks`, `day_summary`, `estimate_accuracy`, `get_queue`, `run_sql`; each date tool takes optional `tz` (IANA, default `Europe/Madrid`). Soft-deleted rows are hidden. `run_sql` is SELECT-only by a textual guard (D1 has no read-only connection).
+- `GET /live` (WebSocket upgrade, bearer header only, no `?token=`) -> 101, or 426 without `Upgrade: websocket`. After any write that changes rows (`PUT /api/tasks` with `applied > 0`; MCP write tools call `notifyChanged(env)` from `src/live.ts`) every socket gets `{"type":"changed","at":"<server now>"}`; the client then pulls with `GET /api/tasks?since=`. The message carries no data. Send `ping` (text) to get `pong`; the app pings every 25 s. One Durable Object `LiveHub` (`idFromName("user")`) holds the sockets with the Hibernation API, so idle connections cost nothing. Pushes are best-effort: clients keep a 60 s poll.
 
 The token is in the URL for the path form, so keep it out of logs and shared screenshots.
 
@@ -41,6 +43,8 @@ npx wrangler d1 migrations apply hyperbolic --remote
 openssl rand -hex 32 | tee /dev/stderr | npx wrangler secret put HYPERBOLIC_TOKEN   # save the printed token
 npx wrangler deploy
 ```
+
+The first deploy that includes `LiveHub` applies the Durable Object migration `v1` (`new_sqlite_classes`, works on the free plan) from `wrangler.toml` automatically. Never edit or remove that `[[migrations]]` block; add a new tag for future changes.
 
 Custom domain: uncomment `routes` in `wrangler.toml` (timebox.tiostudios.com, zone must be in the TIO Studios account), `npx wrangler deploy` again.
 Check: `curl https://<host>/health`, then `curl -H "Authorization: Bearer $TOKEN" "https://<host>/api/tasks?since="`.
