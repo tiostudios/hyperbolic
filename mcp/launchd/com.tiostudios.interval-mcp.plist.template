@@ -8,7 +8,7 @@
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>INTERVAL_MCP_TOKEN="$(cat "$HOME/.config/interval-mcp/token")" exec "__NODE__" "__MAIN__" --http</string>
+    <string>INTERVAL_MCP_PORT=8766 INTERVAL_MCP_TOKEN="$(cat "$HOME/.config/interval-mcp/token")" exec "__NODE__" "__MAIN__" --http</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

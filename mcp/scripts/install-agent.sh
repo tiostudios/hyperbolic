@@ -31,4 +31,4 @@ fi
 
 run launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 run launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "running on 127.0.0.1:8765. token: cat $TOKEN   logs: $LOG"
+echo "running on 127.0.0.1:8766. token: cat $TOKEN   logs: $LOG"
