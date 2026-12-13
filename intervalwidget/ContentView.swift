@@ -416,7 +416,7 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
                 Picker("", selection: $voiceId) {
                     Text("System default").tag("")
-                    ForEach(Voice.choices, id: \.identifier) { Text($0.name).tag($0.identifier) }
+                    ForEach(Voice.choices, id: \.identifier) { Text(Voice.label($0)).tag($0.identifier) }
                 }.labelsHidden().frame(width: 120).disabled(!voiceOn)
                 Button { Voice.say("25 minutes left", force: true) } label: { Image(systemName: "play.fill").font(.system(size: 10)) }
                     .buttonStyle(.borderless).help("Preview voice")

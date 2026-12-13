@@ -483,10 +483,23 @@ enum Voice {
         UserDefaults.standard.object(forKey: "voice.enabled") == nil ? true : UserDefaults.standard.bool(forKey: "voice.enabled")
     }
 
-    /// Voices for the current language, name-sorted.
+    /// Voices for the current language, Premium first, then Enhanced, then the rest; name-sorted within each.
     static var choices: [AVSpeechSynthesisVoice] {
         let lang = Locale.current.language.languageCode?.identifier ?? "en"
-        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(lang) }.sorted { $0.name < $1.name }
+        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(lang) }
+            .sorted { ($0.quality.rawValue, $1.name) > ($1.quality.rawValue, $0.name) }
+    }
+
+    /// "Ava (Premium)" style label so the good voices are recognisable in the picker.
+    static func label(_ v: AVSpeechSynthesisVoice) -> String {
+        switch v.quality { case .premium: "\(v.name) (Premium)"; case .enhanced: "\(v.name) (Enhanced)"; default: v.name }
+    }
+
+    /// The chosen voice, else the best installed one (Premium > Enhanced > default) instead of the compact system voice.
+    static var current: AVSpeechSynthesisVoice? {
+        let id = UserDefaults.standard.string(forKey: "voice.id") ?? ""
+        if !id.isEmpty, let v = AVSpeechSynthesisVoice(identifier: id) { return v }
+        return choices.first
     }
 
     static func say(_ text: String, after delay: TimeInterval = 0, force: Bool = false) {
@@ -494,8 +507,7 @@ enum Voice {
         pending?.cancel(); synth.stopSpeaking(at: .immediate)  // never overlap two utterances
         let w = DispatchWorkItem {
             let u = AVSpeechUtterance(string: text)
-            let id = UserDefaults.standard.string(forKey: "voice.id") ?? ""
-            u.voice = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)
+            u.voice = current
             u.volume = SoundPrefs.volume
             synth.speak(u)
         }
