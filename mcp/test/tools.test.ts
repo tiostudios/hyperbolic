@@ -131,6 +131,18 @@ test("HTTP rejects missing and wrong token, accepts the right one", async () => 
   await c.close();
 });
 
+test("HTTP accepts the token as a path segment, rejects a wrong one", async () => {
+  const at = (p: string, h: Record<string, string> = {}) => fetch(new URL(p, url), { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...h }, body: "{}" });
+  assert.equal((await at("/wrong/mcp")).status, 404);
+  assert.equal((await at("/secret/mcp/x")).status, 404);
+  assert.equal((await at("/secret/mcp", { authorization: "Bearer nope" })).status !== 404, true);
+  const c = new Client({ name: "t", version: "0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL("/secret/mcp", url)));
+  const r = await c.callTool({ name: "get_queue", arguments: {} });
+  assert.equal(JSON.parse((r.content as { text: string }[])[0].text).length, 2);
+  await c.close();
+});
+
 test("HTTP refuses to start without a token", () => {
   assert.throws(() => startHttp(openDb(path), undefined, 0), /INTERVAL_MCP_TOKEN/);
 });
