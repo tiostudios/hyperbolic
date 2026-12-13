@@ -1,0 +1,72 @@
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const auth = { Authorization: "Bearer test-token", "Content-Type": "application/json" };
+const row = (o: Record<string, unknown> = {}) => ({
+  id: "t1", title: "write", estimated_minutes: 25, actual_seconds: 0, status: "queued", comments: "",
+  created_at: "2026-12-01T09:00:00.000Z", started_at: null, finished_at: null, deleted_at: null, updated_at: "2026-12-01T09:00:00.000Z", ...o,
+});
+const put = (tasks: unknown[]) => SELF.fetch("https://x/api/tasks", { method: "PUT", headers: auth, body: JSON.stringify({ tasks }) });
+const get = (q = "") => SELF.fetch(`https://x/api/tasks${q}`, { headers: auth }).then((r) => r.json() as Promise<any>);
+
+describe("auth", () => {
+  it("health is open", async () => expect((await SELF.fetch("https://x/health")).status).toBe(200));
+  it("401 without or with wrong token", async () => {
+    expect((await SELF.fetch("https://x/api/tasks")).status).toBe(401);
+    expect((await SELF.fetch("https://x/api/tasks", { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+    expect((await SELF.fetch("https://x/api/tasks", { method: "PUT", body: "{}" })).status).toBe(401);
+    expect((await SELF.fetch("https://x/mcp", { method: "POST" })).status).toBe(401);
+    expect((await SELF.fetch("https://x/wrong/mcp", { method: "POST" })).status).toBe(401);
+  });
+});
+
+describe("sync", () => {
+  it("upserts last-write-wins", async () => {
+    expect(((await put([row()]).then((r) => r.json())) as any).applied).toBe(1);
+    const newer = row({ title: "new", updated_at: "2026-12-02T09:00:00.000Z" });
+    expect(((await put([newer]).then((r) => r.json())) as any).applied).toBe(1);
+    const older = row({ title: "old", updated_at: "2026-12-01T10:00:00.000Z" });
+    expect(((await put([older]).then((r) => r.json())) as any).applied).toBe(0);
+    const { tasks } = await get();
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].title).toBe("new");
+  });
+  it("GET since filters on server sync time and returns soft-deleted", async () => {
+    await put([row({ id: "a" })]);
+    const { now } = await get();
+    await new Promise((r) => setTimeout(r, 5));
+    await put([row({ id: "b", updated_at: "2026-12-03T00:00:00.000Z", deleted_at: "2026-12-03T00:00:00.000Z" })]);
+    expect((await get()).tasks).toHaveLength(2);
+    const r = await get(`?since=${now}`);
+    expect(r.tasks.map((t: any) => t.id)).toEqual(["b"]);
+    expect(r.tasks[0].deleted_at).not.toBeNull();
+    expect(typeof r.now).toBe("string");
+  });
+  it("first pull since=1970 works, updated_at is stored verbatim, empty updated_at is 400", async () => {
+    const t = row({ updated_at: "2026-12-01T09:00:00.123Z" });
+    const r = (await put([t]).then((x) => x.json())) as any;
+    expect(Date.parse(r.now)).toBeGreaterThan(Date.parse(t.updated_at));
+    const pulled = await get("?since=1970-01-01T00:00:00.000Z");
+    expect(pulled.tasks).toHaveLength(1);
+    expect(pulled.tasks[0].updated_at).toBe("2026-12-01T09:00:00.123Z");
+    expect((await put([row({ id: "e", updated_at: "" })])).status).toBe(400);
+  });
+  it("a late-uploaded row with an old updated_at is still pulled after the client's last now", async () => {
+    const first = await get("?since=");
+    await new Promise((r) => setTimeout(r, 5));
+    // laptop B stamped this before laptop A pulled, but uploads it after
+    await put([row({ id: "late", updated_at: "2020-01-01T00:00:00.000Z" })]);
+    const next = await get(`?since=${first.now}`);
+    expect(next.tasks.map((t: any) => t.id)).toEqual(["late"]);
+    expect(next.tasks[0]).not.toHaveProperty("synced_at");
+    expect((await get(`?since=${next.now}`)).tasks).toEqual([]);
+  });
+  it("400 on bad input", async () => {
+    expect((await put([row({ status: "bogus" })])).status).toBe(400);
+    expect((await put([row({ updated_at: "yesterday" })])).status).toBe(400);
+    expect((await put([row({ estimated_minutes: -1 })])).status).toBe(400);
+    expect((await put(Array.from({ length: 501 }, (_, i) => row({ id: `x${i}` })))).status).toBe(400);
+    expect((await SELF.fetch("https://x/api/tasks", { method: "PUT", headers: auth, body: "nope" })).status).toBe(400);
+    expect((await SELF.fetch("https://x/api/tasks?since=junk", { headers: auth })).status).toBe(400);
+  });
+});
