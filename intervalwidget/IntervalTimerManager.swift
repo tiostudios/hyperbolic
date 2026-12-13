@@ -9,6 +9,7 @@ import Foundation
 import AppKit
 import Observation
 import CoreAudio
+import AVFoundation
 
 // MARK: - Queue Task
 
@@ -210,7 +211,7 @@ final class IntervalTimerManager {
 
     private func begin(name: String, minutes: Int, taskId: String?) {
         guard phase == .idle, restored else { return }  // never a second running row
-        beep("start", "Hero")  // cheerful "you're on" cue
+        beep("start", "Hero", say: "\(minutes) minutes. Go.")  // cheerful "you're on" cue
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
         reviewComment = ""; reviewDidFinish = true; saveError = nil
@@ -246,12 +247,13 @@ final class IntervalTimerManager {
         if marksLeft > checkInsDone { checkInsDone = marksLeft } // +30 added marks ahead
         if marksLeft < checkInsDone { // passed a mark: just the sound, the marks are the only visual
             checkInsDone = marksLeft
-            beep("checkin", "Ping")
+            let m = max(1, (totalSecondsRemaining + 30) / 60)
+            beep("checkin", "Ping", say: "\(m) \(m == 1 ? "minute" : "minutes") left")
         }
     }
 
     private func timeIsUp() {
-        beep("timeup", "Sosumi")
+        beep("timeup", "Sosumi", say: "Time's up.")
         enterReview(timedOut: true)
     }
 
@@ -465,7 +467,41 @@ final class IntervalTimerManager {
     private func stopTicking() { ticker?.invalidate(); ticker = nil }
 
     // "Glass" was too quiet to notice; louder system sounds at full sound volume.
-    private func beep(_ kind: String, _ fallback: String) { SoundPrefs.play(SoundPrefs.name(kind, fallback)) }
+    private func beep(_ kind: String, _ fallback: String, say text: String) {
+        let name = SoundPrefs.name(kind, fallback)
+        SoundPrefs.play(name)
+        Voice.say(text, after: name == SoundPrefs.none ? 0 : 0.6)  // let the chime finish first
+    }
+}
+
+/// Spoken announcements (offline AVSpeechSynthesizer). UserDefaults: voice.enabled (default on), voice.id (empty = system default).
+enum Voice {
+    private static let synth = AVSpeechSynthesizer()
+    private static var pending: DispatchWorkItem?
+
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: "voice.enabled") == nil ? true : UserDefaults.standard.bool(forKey: "voice.enabled")
+    }
+
+    /// Voices for the current language, name-sorted.
+    static var choices: [AVSpeechSynthesisVoice] {
+        let lang = Locale.current.language.languageCode?.identifier ?? "en"
+        return AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(lang) }.sorted { $0.name < $1.name }
+    }
+
+    static func say(_ text: String, after delay: TimeInterval = 0, force: Bool = false) {
+        guard force || enabled else { return }
+        pending?.cancel(); synth.stopSpeaking(at: .immediate)  // never overlap two utterances
+        let w = DispatchWorkItem {
+            let u = AVSpeechUtterance(string: text)
+            let id = UserDefaults.standard.string(forKey: "voice.id") ?? ""
+            u.voice = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)
+            u.volume = SoundPrefs.volume
+            synth.speak(u)
+        }
+        pending = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
 }
 
 

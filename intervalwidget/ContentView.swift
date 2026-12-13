@@ -8,6 +8,7 @@
 import SwiftUI
 import ServiceManagement
 import Combine
+import AVFoundation
 
 // MARK: - Root
 
@@ -374,6 +375,8 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var muted = SoundPrefs.systemMuted
     @AppStorage("sound.volume") private var volume = 1.0
+    @AppStorage("voice.enabled") private var voiceOn = true
+    @AppStorage("voice.id") private var voiceId = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -408,6 +411,16 @@ struct SettingsView: View {
             soundRow("Start", "start", "Hero")
             soundRow("Check-in", "checkin", "Ping")
             soundRow("Time's up", "timeup", "Sosumi")
+            HStack(spacing: 6) {
+                Toggle("Voice announcements", isOn: $voiceOn).font(.system(size: 12))
+                Spacer(minLength: 0)
+                Picker("", selection: $voiceId) {
+                    Text("System default").tag("")
+                    ForEach(Voice.choices, id: \.identifier) { Text($0.name).tag($0.identifier) }
+                }.labelsHidden().frame(width: 120).disabled(!voiceOn)
+                Button { Voice.say("25 minutes left", force: true) } label: { Image(systemName: "play.fill").font(.system(size: 10)) }
+                    .buttonStyle(.borderless).help("Preview voice")
+            }
             HStack(spacing: 8) {
                 Image(systemName: "speaker.wave.2").font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
                 Slider(value: $volume, in: 0...1)
