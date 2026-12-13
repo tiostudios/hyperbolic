@@ -79,8 +79,8 @@ final class NotchController {
         guard let panel, let screen = NSScreen.screens.first else { return }
         let s = NotchLayout.expanded
         let x = edge == .right ? screen.frame.maxX - s.width : screen.frame.minX
-        // Top of the notch sits just under the menu bar (user wants it nearly top right).
-        let y = screen.visibleFrame.maxY - 12 - s.height
+        // Top of the notch sits 80pt under the menu bar (user: near top right, a bit lower).
+        let y = screen.visibleFrame.maxY - 80 - s.height
         panel.setFrame(NSRect(x: x, y: y, width: s.width, height: s.height), display: true)
     }
 
