@@ -7,7 +7,12 @@ import Observation
 
 @Observable
 final class NotchController {
-    var isExpanded = false
+    /// Hover-open while a task runs; every other phase is open by itself.
+    var hoverOpen = false
+    var mode: NotchMode {
+        if timer.phase != .running { return .open }
+        return timer.checkInPrompt ? .bubble : (hoverOpen ? .open : .pill)
+    }
     var edge: NotchEdge {
         didSet { UserDefaults.standard.set(edge.rawValue, forKey: "notchEdge"); reposition() }
     }
@@ -22,6 +27,7 @@ final class NotchController {
     @ObservationIgnored private var insideTicks = 0
     @ObservationIgnored private var outsideTicks = 0
     @ObservationIgnored private var ticks = 0
+    @ObservationIgnored private var lastMode: NotchMode = .open
 
     init(timer: IntervalTimerManager) {
         self.timer = timer
@@ -34,7 +40,7 @@ final class NotchController {
         let panel = NotchPanel(contentRect: .zero)
         let host = NotchHostingView(rootView: AnyView(NotchRootView(controller: self, timer: timer)))
         host.sizingOptions = [] // the panel's size is ours, not SwiftUI's ideal size
-        host.visibleScreenRect = { [unowned self] in rect(expanded: isExpanded) }
+        host.visibleScreenRect = { [unowned self] in rect(mode) }
         panel.contentView = host
         self.panel = panel
         reposition()
@@ -57,20 +63,19 @@ final class NotchController {
         // A click anywhere outside while the panel holds the keyboard folds it.
         if let click = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isExpanded, !self.rect(expanded: true).contains(NSEvent.mouseLocation) else { return }
-                self.setExpanded(false)
+                guard let self, self.mode != .pill, !self.rect(self.mode).contains(NSEvent.mouseLocation) else { return }
+                self.hoverOpen = false
+                self.releaseKey()
             }
         }) { monitors.append(click) }
     }
 
     // MARK: Geometry
 
-    private var pillSize: CGSize { NotchLayout.pill(for: timer.phase) }
-
     /// The visible body in screen coordinates: flush with the chosen edge, pinned to the panel's top.
-    private func rect(expanded: Bool) -> NSRect {
+    private func rect(_ mode: NotchMode) -> NSRect {
         guard let f = panel?.frame else { return .zero }
-        let s = expanded ? NotchLayout.expanded : pillSize
+        let s = NotchLayout.size(mode)
         let x = edge == .right ? f.maxX - s.width : f.minX
         return NSRect(x: x, y: f.maxY - s.height, width: s.width, height: s.height)
     }
@@ -91,29 +96,32 @@ final class NotchController {
         ticks += 1
         if ticks % 20 == 0 { updateFullScreen() }
 
-        let zone = isExpanded ? rect(expanded: true).insetBy(dx: -6, dy: -6)
-                              : rect(expanded: false).insetBy(dx: -10, dy: -30)
+        let m = mode
+        if m != lastMode {
+            lastMode = m
+            panel.allowsKey = m == .open
+            if m != .open { releaseKey() }
+        }
+        if timer.phase != .running { hoverOpen = false }
+
+        let zone = m == .pill ? rect(.pill).insetBy(dx: -10, dy: -30) : rect(m).insetBy(dx: -6, dy: -6)
         if zone.contains(NSEvent.mouseLocation) {
             outsideTicks = 0
             insideTicks += 1
-            if !isExpanded && insideTicks >= 2 { setExpanded(true) }
+            if m == .pill && insideTicks >= 2 { hoverOpen = true }
         } else {
             insideTicks = 0
             outsideTicks += 1
-            // Stay open while a text field has the keyboard.
-            if isExpanded && outsideTicks >= 6 && !panel.isKeyWindow { setExpanded(false) }
+            // Only the running hover-open folds on its own; Start and Review stay put.
+            if timer.phase == .running && hoverOpen && outsideTicks >= 6 { hoverOpen = false }
         }
     }
 
-    private func setExpanded(_ open: Bool) {
-        guard open != isExpanded else { return }
-        panel?.allowsKey = open
-        isExpanded = open
-        if !open, let panel, panel.isKeyWindow {
-            // Cycle the window so it gives the keyboard back to the app underneath.
-            panel.orderOut(nil)
-            panel.orderFrontRegardless()
-        }
+    /// Cycle the window so it gives the keyboard back to the app underneath.
+    private func releaseKey() {
+        guard let panel, panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
     }
 
     // MARK: Visibility
@@ -127,7 +135,7 @@ final class NotchController {
         if isShown && !coveredByFullScreen {
             panel.orderFrontRegardless()
         } else {
-            setExpanded(false)
+            hoverOpen = false
             panel.orderOut(nil)
         }
     }

@@ -19,12 +19,22 @@ final class NotchPanel: NSPanel {
         hasShadow = false
         isMovable = false
         hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = true // only a click into a text field makes it key
+        // Any click while unfolded makes it key, so D / N / Enter work in review.
         isReleasedWhenClosed = false
         appearance = NSAppearance(named: .darkAqua)
     }
 
     override var canBecomeKey: Bool { allowsKey }
+
+    /// No Edit menu in a menu-bar-only app, so route the standard shortcuts to the field editor ourselves.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let key = event.charactersIgnoringModifiers,
+           let action = ["v": #selector(NSText.paste(_:)), "c": #selector(NSText.copy(_:)),
+                         "x": #selector(NSText.cut(_:)), "a": #selector(NSText.selectAll(_:))][key],
+           NSApp.sendAction(action, to: nil, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
     override var canBecomeMain: Bool { false }
 }
 

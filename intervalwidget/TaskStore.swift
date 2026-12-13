@@ -90,6 +90,17 @@ nonisolated enum TaskStore {
                   []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2))) }
     }
 
+    /// Rows still marked running (newest first): the live task after a relaunch, plus orphans.
+    static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?)] {
+        try query("SELECT id,title,estimated_minutes,started_at FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC",
+                  []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), date(text(s, 3))) }
+    }
+
+    /// Keeps status 'running'; sync on purpose (called while the app is terminating).
+    static func saveProgress(taskId: String, actualSeconds: Int) throws {
+        try write("UPDATE tasks SET actual_seconds=?, updated_at=?, dirty=1 WHERE id=?", [actualSeconds, stamp(), taskId])
+    }
+
     // MARK: - Sync
 
     /// Called after every local write (SyncClient debounces and pushes).

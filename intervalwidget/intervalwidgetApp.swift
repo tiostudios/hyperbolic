@@ -45,7 +45,7 @@ struct intervalwidgetApp: App {
             Button("Quit") { NSApplication.shared.terminate(nil) }
         } label: {
             if timerManager.isRunning {
-                Label(timerManager.formattedCountdown, systemImage: "timer")
+                Label(timerManager.formattedRemaining, systemImage: "timer")
             } else {
                 Label("", systemImage: "timer.circle")
             }
