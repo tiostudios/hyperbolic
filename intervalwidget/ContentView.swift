@@ -28,7 +28,8 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             TabBar(selected: $selectedTab, locked: timerManager.isRunning || timerManager.phase == .review)
-            Divider()
+                .notchReveal(0)
+            Divider().overlay(Color.white.opacity(0.08))
 
             Group {
                 switch selectedTab {
@@ -37,8 +38,11 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .notchReveal(1)
         }
-        .frame(width: 300, height: 370)
+        .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
+        .preferredColorScheme(.dark)
+        .tint(NotchTheme.accent)
         .onChange(of: timerManager.phase) { _, phase in
             if phase == .running || phase == .review {
                 selectedTab = .now
@@ -67,15 +71,15 @@ struct TabBar: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .foregroundStyle(selected == tab ? Color.green : Color.secondary)
-                    .background(selected == tab ? Color.green.opacity(0.08) : Color.clear)
+                    .foregroundStyle(selected == tab ? NotchTheme.accent : Color.secondary)
+                    .background(selected == tab ? NotchTheme.accent.opacity(0.08) : Color.clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .opacity(locked && selected != tab ? 0.35 : 1)
             }
         }
-        .background(.ultraThinMaterial)
+        .background(NotchTheme.card)
     }
 }
 
@@ -117,7 +121,7 @@ struct NowIdleView: View {
                             Text("Queue")
                                 .font(.system(size: 11, weight: .medium))
                         }
-                        .foregroundStyle(Color.blue)
+                        .foregroundStyle(NotchTheme.accent)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -133,7 +137,7 @@ struct NowIdleView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .padding(8)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
+                    .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 7))
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -159,7 +163,7 @@ struct NowIdleView: View {
 
                     Text("= \(formatTotal(timerManager.totalMinutes))")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.green)
+                        .foregroundStyle(NotchTheme.accent)
                         .frame(minWidth: 44, alignment: .trailing)
                 }
             }
@@ -173,8 +177,8 @@ struct NowIdleView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(Color.green, in: RoundedRectangle(cornerRadius: 9))
-                .foregroundStyle(.white)
+                .background(NotchTheme.accent, in: RoundedRectangle(cornerRadius: 9))
+                .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
             Spacer()
@@ -207,14 +211,14 @@ struct NowRunningView: View {
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.green.opacity(0.15), in: Capsule())
-                    .foregroundStyle(Color.green)
+                    .background(NotchTheme.accent.opacity(0.15), in: Capsule())
+                    .foregroundStyle(NotchTheme.accent)
             }
 
             ProgressBarView(
                 progress: timerManager.intervalProgress,
                 label: timerManager.formattedCountdown,
-                color: .green,
+                color: NotchTheme.accent,
                 height: 36
             )
 
@@ -226,7 +230,7 @@ struct NowRunningView: View {
                     Text(timerManager.formattedTotalRemaining)
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                 }
-                ThinProgressBar(progress: timerManager.overallProgress, color: .green)
+                ThinProgressBar(progress: timerManager.overallProgress, color: NotchTheme.accent)
             }
 
             HStack(spacing: 8) {
@@ -236,7 +240,7 @@ struct NowRunningView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -251,8 +255,8 @@ struct NowRunningView: View {
                     .font(.system(size: 11))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(Color.green, in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(.white)
+                    .background(NotchTheme.accent, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(.black)
                 }
                 .buttonStyle(.plain)
                 .contentShape(Rectangle())
@@ -273,7 +277,7 @@ struct NowReviewView: View {
         VStack(spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(NotchTheme.accent)
                     .font(.system(size: 18))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Time's up!")
@@ -294,7 +298,7 @@ struct NowReviewView: View {
             HStack(spacing: 8) {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color.blue)
+                    .foregroundStyle(NotchTheme.accent)
                 Text("Extend")
                     .font(.system(size: 12, weight: .medium))
                 Spacer()
@@ -312,8 +316,8 @@ struct NowReviewView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.blue, in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(.white)
+                        .background(NotchTheme.accent, in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(.black)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -338,7 +342,7 @@ struct NowReviewView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(8)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
+                .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 7))
 
             if let error = timerManager.saveError {
                 Text(error).font(.system(size: 10)).foregroundStyle(Color.red)
@@ -351,7 +355,7 @@ struct NowReviewView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -371,8 +375,8 @@ struct NowReviewView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
-                    .background(Color.green, in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(.white)
+                    .background(NotchTheme.accent, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(.black)
                 }
                 .buttonStyle(.plain)
                 .disabled(timerManager.isSaving)
@@ -398,21 +402,21 @@ struct QueueView: View {
                 StatPill(
                     label: "Worked",
                     value: formatSeconds(timerManager.totalSecondsWorked),
-                    color: .blue
+                    color: NotchTheme.accent
                 )
                 StatPill(
                     label: "Done",
                     value: "\(timerManager.finishedCount)/\(timerManager.reviewedToday.count)",
-                    color: .green
+                    color: NotchTheme.accent
                 )
                 StatPill(
                     label: "Budget",
                     value: formatMinutes(timerManager.totalBudgetMinutes),
-                    color: .purple
+                    color: .white
                 )
             }
             .padding(10)
-            .background(.ultraThinMaterial)
+            .background(NotchTheme.card)
 
             Divider()
 
@@ -438,7 +442,7 @@ struct QueueView: View {
                         .foregroundStyle(
                             timerManager.newQueueName.trimmingCharacters(in: .whitespaces).isEmpty
                                 ? Color.secondary.opacity(0.3)
-                                : Color.green
+                                : NotchTheme.accent
                         )
                 }
                 .buttonStyle(.plain)
@@ -599,8 +603,8 @@ struct QueueRow: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.blue.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.blue)
+                        .background(NotchTheme.accent.opacity(0.12), in: Capsule())
+                        .foregroundStyle(NotchTheme.accent)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -625,7 +629,7 @@ struct QueueRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -693,8 +697,8 @@ struct PausedRow: View {
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.blue.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.blue)
+                        .background(NotchTheme.accent.opacity(0.12), in: Capsule())
+                        .foregroundStyle(NotchTheme.accent)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -719,7 +723,7 @@ struct PausedRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .background(NotchTheme.card, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -751,7 +755,7 @@ struct CompletedRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(entry.finished ? Color.green : Color.orange)
+                    .fill(entry.finished ? NotchTheme.accent : Color.orange)
                     .frame(width: 7, height: 7)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -782,8 +786,8 @@ struct CompletedRow: View {
                         .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.green)
+                        .background(NotchTheme.accent.opacity(0.12), in: Capsule())
+                        .foregroundStyle(NotchTheme.accent)
                 }
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
@@ -852,46 +856,34 @@ struct CompletedRow: View {
 struct ProgressBarView: View {
     var progress: Double
     var label: String
-    var color: Color = .green
+    var color: Color = NotchTheme.accent
     var height: CGFloat = 28
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [.white.opacity(0.25), .white.opacity(0.05)],
-                                    startPoint: .topLeading, endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.5
-                            )
-                    )
+                    .fill(NotchTheme.card)
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(NotchTheme.cardStroke, lineWidth: 0.5))
                 if progress > 0 {
                     RoundedRectangle(cornerRadius: 7)
-                        .fill(color.opacity(0.55))
-                        .background(RoundedRectangle(cornerRadius: 7).fill(.thinMaterial))
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                        .fill(color.opacity(0.7))
                         .frame(width: geo.size.width * progress)
                         .animation(.linear(duration: 1), value: progress)
                 }
                 Text(label)
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
             }
         }
         .frame(height: height)
-        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-    }
+            }
 }
 
 struct ThinProgressBar: View {
     var progress: Double
-    var color: Color = .green
+    var color: Color = NotchTheme.accent
 
     var body: some View {
         GeometryReader { geo in

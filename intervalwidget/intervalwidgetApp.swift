@@ -6,14 +6,34 @@
 //
 
 import SwiftUI
+import ServiceManagement
 
 @main
 struct intervalwidgetApp: App {
-    @State private var timerManager = IntervalTimerManager()
+    @State private var timerManager: IntervalTimerManager
+    @State private var notch: NotchController
+
+    init() {
+        let timer = IntervalTimerManager()
+        _timerManager = State(initialValue: timer)
+        _notch = State(initialValue: NotchController(timer: timer))
+    }
 
     var body: some Scene {
         MenuBarExtra {
-            ContentView(timerManager: timerManager)
+            Button(notch.isShown ? "Hide Notch" : "Show Notch") { notch.isShown.toggle() }
+            Toggle("Notch on Left Edge", isOn: Binding(
+                get: { notch.edge == .left },
+                set: { notch.edge = $0 ? .left : .right }
+            ))
+            Toggle("Launch at Login", isOn: Binding(
+                get: { SMAppService.mainApp.status == .enabled },
+                set: { on in
+                    if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+                }
+            ))
+            Divider()
+            Button("Quit") { NSApplication.shared.terminate(nil) }
         } label: {
             if timerManager.isRunning {
                 Label(timerManager.formattedCountdown, systemImage: "timer")
@@ -21,6 +41,5 @@ struct intervalwidgetApp: App {
                 Label("", systemImage: "timer.circle")
             }
         }
-        .menuBarExtraStyle(.window)
     }
 }
