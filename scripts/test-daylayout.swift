@@ -8,11 +8,28 @@ import Foundation
         func block(_ s: Date, _ e: Date) -> DayBlock { DayBlock(id: "x", title: "x", start: s, end: e, kind: .done) }
 
         let a = DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 480, cal: cal)
-        assert(a.windowStart == at(13, 12) && a.windowEnd == at(14, 0), "afternoon window")
-        assert(a.segments.count == 1 && a.pointsPerHour == 40 && a.height == 480, "fits 480pt")
+        assert(a.windowStart == at(13, 12) && a.windowEnd == at(14, 8), "afternoon window runs to tomorrow 08:00")
+        assert(a.segments.map(\.collapsed) == [false, true] && a.segments[1].start == at(14, 0), "tomorrow's sleep is one collapsed band")
+        assert(abs(a.pointsPerHour - 464.0 / 12) < 1e-9 && abs(a.height - 480) < 1e-9, "fits 480pt")
         assert(DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 2000, cal: cal).pointsPerHour == 60, "capped at 60/h")
-        assert(a.y(at(13, 18)) == 240 && a.y(at(14, 0)) == 480, "y maps linearly")
-        assert(a.date(240) == at(13, 18) && a.date(0) == at(13, 12) && a.date(9999) == at(14, 0), "date inverts y")
+        assert(abs(a.y(at(13, 18)) - 232) < 1e-9 && abs(a.y(at(14, 0)) - 464) < 1e-9 && abs(a.y(at(14, 8)) - 480) < 1e-9, "y maps linearly")
+        assert(abs(a.date(232).timeIntervalSince(at(13, 18))) < 1e-3 && a.date(0) == at(13, 12) && a.date(9999) == at(14, 8), "date inverts y")
+
+        let late = DayLayout.layout(now: at(13, 22), blocks: [DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued)], availableHeight: 430, cal: cal)
+        assert(late.windowEnd == at(14, 8), "evening window ends tomorrow 08:00")
+        let lateSpan = late.span(DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued))
+        assert(lateSpan != nil && lateSpan!.bottom - lateSpan!.top > 10 && lateSpan!.bottom <= late.height, "00:15 tomorrow is drawn inside the layout")
+        assert(!late.segments.contains { $0.collapsed && $0.start < at(14, 0, 45) && $0.end > at(14, 0, 15) }, "the band opens around it")
+        assert(DayLayout.dropStart(late.date(late.height + 500), minutes: 30, earliest: at(13, 22, 5), windowEnd: late.windowEnd) == at(14, 7, 30), "a drop below the end is clamped to end minus length")
+        assert(DayLayout.dropStart(at(13, 21), minutes: 30, earliest: at(13, 22, 5), windowEnd: late.windowEnd) == at(13, 22, 5), "never in the past")
+        assert(DayLayout.dropStart(at(13, 23, 2), minutes: 30, earliest: at(13, 22, 5), windowEnd: late.windowEnd) == at(13, 23), "inside the window it snaps")
+
+        let done = DayBlock(id: "d", title: "d", start: at(13, 19, 20), end: at(13, 21, 21), kind: .done)
+        let clip = DayLayout.layout(now: at(13, 22, 24), blocks: [done], availableHeight: 430, cal: cal)
+        assert(clip.windowStart == at(13, 20), "window start stays now-2h")
+        assert(clip.span(DayBlock(id: "e", title: "e", start: at(13, 18), end: at(13, 19, 59), kind: .done)) == nil, "fully before the window is not drawn")
+        let clipped = clip.span(done)
+        assert(clipped != nil && clipped!.top == 0 && abs(clipped!.bottom - clip.y(at(13, 21, 21))) < 1e-9, "a done block that started before the window is clipped at the top")
 
         let q = DayLayout.planned([("1", "a", 30, nil), ("2", "b", 90, nil), ("3", "c", 30, nil)], from: at(13, 14, 50))
         assert(q.map(\.start) == [at(13, 14, 50), at(13, 15, 20), at(13, 16, 50)] && q.last!.end == at(13, 17, 20), "stack")

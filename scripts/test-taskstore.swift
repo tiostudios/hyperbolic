@@ -410,6 +410,12 @@ import SQLite3
         let after = try await TaskStore.fetchTodayEntries()
         assert(after.count == 1 && after[0].id == direct)
 
+        let raw = rawOpen(TaskStore.dbURL)
+        sqlite3_exec(raw, "UPDATE tasks SET created_at='\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3 * 86400)))' WHERE id='\(direct)'", nil, nil, nil)
+        sqlite3_close(raw)
+        let startedToday = try await TaskStore.fetchTodayEntries()
+        assert(startedToday.map(\.id) == [direct], "queued days ago, started today: still today's")
+
         var h: OpaquePointer?
         sqlite3_open(TaskStore.dbURL.path, &h)
         var s: OpaquePointer?

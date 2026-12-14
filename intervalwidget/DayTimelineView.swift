@@ -127,11 +127,11 @@ private struct DayPlan: View {
                         .frame(width: geo.size.width, height: lay.height)
                         .onTapGesture(coordinateSpace: .local) { p in
                             if draft != nil { closeEditor(); return }
-                            let bottoms = all.filter { $0.kind == .queued || $0.kind == .running }.map { lay.y(min($0.end, lay.windowEnd)) - 1 }
+                            let bottoms = all.filter { $0.kind == .queued || $0.kind == .running }.compactMap { lay.span($0).map { $0.bottom - 1 } }
                             if DayLayout.nearBottom(y: p.y, bottoms: bottoms) { return }
                             let d = lay.date(p.y)
                             guard d >= now else { return }
-                            draftTitle = ""; draftMinutes = 60; editing = nil; draft = max(DayLayout.snap(d), earliest); draftFocused = true
+                            draftTitle = ""; draftMinutes = 60; editing = nil; draft = DayLayout.dropStart(d, minutes: 60, earliest: earliest, windowEnd: lay.windowEnd); draftFocused = true
                         }
                     Group {
                         ForEach(lay.labels, id: \.time) { l in
@@ -142,7 +142,7 @@ private struct DayPlan: View {
                         ForEach(lay.segments.filter(\.collapsed), id: \.start) { s in
                             HStack(spacing: 5) {
                                 Image(systemName: "moon.fill").font(.system(size: 8))
-                                Text("Sleep · \(band(s.start))–\(band(s.end))").font(.system(size: 10))
+                                Text("\(Calendar.current.isDate(s.start, inSameDayAs: now) ? "" : "Tomorrow · ")Sleep · \(band(s.start))–\(band(s.end))").font(.system(size: 10))
                             }
                             .foregroundStyle(Color(white: 0.56)).padding(.leading, 8)
                             .frame(width: geo.size.width, height: DayLayout.bandHeight, alignment: .leading)
@@ -152,8 +152,8 @@ private struct DayPlan: View {
                         Rectangle().fill(NotchTheme.accent).frame(width: geo.size.width - 40, height: 2).offset(x: 40, y: lay.y(now) - 1)
                     }
                     .allowsHitTesting(false)
-                    ForEach(all.filter { $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
-                        let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
+                    ForEach(all.filter { lay.span($0) != nil }) { b in
+                        let (y0, y1) = lay.span(b)!
                         let isMoving = moving?.id == b.id
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
@@ -174,15 +174,15 @@ private struct DayPlan: View {
                                 guard b.kind == .queued, queued(b.id)?.taskId != nil else { return }
                                 let top = dragTop ?? y0
                                 dragTop = top
-                                moving = (b.id, max(DayLayout.snap(lay.date(top + v.translation.height)), earliest))
+                                moving = (b.id, DayLayout.dropStart(lay.date(top + v.translation.height), minutes: queued(b.id)?.minutes ?? 0, earliest: earliest, windowEnd: lay.windowEnd))
                             }
                             .onEnded { _ in
                                 if let m = moving, dropAllowed(m), let q = queued(m.id) { timerManager.plan(q.id, at: m.start) }
                                 moving = nil; dragTop = nil
                             })
                     }
-                    ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && $0.end > lay.windowStart && $0.start < lay.windowEnd }) { b in
-                        let y0 = lay.y(max(b.start, lay.windowStart)), y1 = lay.y(min(b.end, lay.windowEnd))
+                    ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && lay.span($0) != nil }) { b in
+                        let (y0, y1) = lay.span(b)!
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
                         ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0), cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour) }
@@ -197,6 +197,13 @@ private struct DayPlan: View {
                     }
                 }
                 .coordinateSpace(.named("day"))
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: all.contains { $0.start < lay.windowStart && $0.end > lay.windowStart } ? 28 : 0)
+                        Color.black
+                    }
+                }
             }
             .frame(height: lay.height)
             .onChange(of: open) { _, o in if !o { closeEditor() } }

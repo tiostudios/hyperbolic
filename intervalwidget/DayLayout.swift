@@ -46,6 +46,10 @@ enum DayLayout {
             }
             return windowEnd
         }
+
+        func span(_ b: DayBlock) -> (top: Double, bottom: Double)? {
+            b.end > windowStart && b.start < windowEnd ? (y(max(b.start, windowStart)), y(min(b.end, windowEnd))) : nil
+        }
     }
 
     static func planned(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], from: Date) -> [DayBlock] {
@@ -114,6 +118,10 @@ enum DayLayout {
         return Date(timeIntervalSinceReferenceDate: (up ? n.rounded(.up) : n.rounded()) * 300)
     }
 
+    static func dropStart(_ d: Date, minutes: Int, earliest: Date, windowEnd: Date) -> Date {
+        max(min(snap(d), windowEnd.addingTimeInterval(-TimeInterval(minutes * 60))), earliest)
+    }
+
     static func resizedMinutes(_ minutes: Int, dy: Double, pointsPerHour: Double, min floor: Int = 5) -> Int {
         max(Int(((Double(minutes) + dy / pointsPerHour * 60) / 5).rounded()) * 5, floor)
     }
@@ -134,17 +142,17 @@ enum DayLayout {
         return planEnd >= cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: wake)!)
     }
 
-    static func window(now: Date, planEnd: Date, cal: Calendar = .current) -> (Date, Date) {
+    static func window(now: Date, cal: Calendar = .current) -> (Date, Date) {
         let hourStart = cal.dateInterval(of: .hour, for: now.addingTimeInterval(-7200))!.start
         let today = cal.startOfDay(for: now)
         let morning = cal.date(byAdding: .hour, value: sleepHours, to: today)!
         if now < morning { return (hourStart, morning) }
         let midnight = cal.date(byAdding: .day, value: 1, to: today)!
-        return (hourStart, planEnd > midnight ? cal.date(byAdding: .hour, value: sleepHours, to: midnight)! : midnight)
+        return (hourStart, cal.date(byAdding: .hour, value: sleepHours, to: midnight)!)
     }
 
     static func layout(now: Date, blocks: [DayBlock], availableHeight: Double, cal: Calendar = .current) -> Result {
-        let (ws, we) = window(now: now, planEnd: blocks.map(\.end).max() ?? now, cal: cal)
+        let (ws, we) = window(now: now, cal: cal)
         let total = we.timeIntervalSince(ws)
         func sec(_ d: Date) -> Double { d.timeIntervalSince(ws) }
 

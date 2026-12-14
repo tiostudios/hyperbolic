@@ -89,7 +89,7 @@ nonisolated enum TaskStore {
         let end = Calendar.current.date(byAdding: .day, value: 1, to: start)!
         return try query("""
             SELECT id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,COALESCE(planned_minutes,estimated_minutes) FROM tasks
-            WHERE created_at >= ? AND created_at < ? AND status != 'queued' AND deleted_at IS NULL
+            WHERE COALESCE(started_at, created_at) >= ? AND COALESCE(started_at, created_at) < ? AND status != 'queued' AND deleted_at IS NULL
             ORDER BY started_at
             """, [iso(start), iso(end)]) { s in
             let status = text(s, 4)!
