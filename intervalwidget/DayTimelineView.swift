@@ -244,7 +244,6 @@ private struct BlockView: View {
     let remove: () -> Void
     let edit: () -> Void
     @State private var hovering = false
-    @State private var playHovering = false
 
     private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
 
@@ -309,21 +308,14 @@ private struct BlockView: View {
                         Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14)
                             .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
                             .background(NotchTheme.accent, in: Capsule())
-                            .brightness(playHovering ? 0.12 : 0)
-                            .shadow(color: NotchTheme.accent.opacity(playHovering ? 0.7 : 0), radius: 4)
-                            .scaleEffect(playHovering ? 1.15 : 1)
                             .frame(width: 26, height: 22).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).highPriorityGesture(TapGesture().onEnded(start))
-                    .onHover { playHovering = $0 }
-                    .onDisappear { playHovering = false }
-                    .pointerStyle(.link)
-                    .animation(.easeOut(duration: 0.12), value: playHovering)
                     .help("Start now").accessibilityLabel("Start \(block.title) now")
                 }
                 Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
                     .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
-                Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: playHovering ? 0.2 : 0.45))
+                Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45))
             }.foregroundStyle(ink)
         default:
             HStack(spacing: 5) {
