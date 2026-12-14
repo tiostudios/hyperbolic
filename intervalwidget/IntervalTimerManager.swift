@@ -133,8 +133,7 @@ final class IntervalTimerManager {
     var formattedRemaining: String { Self.clock(totalSecondsRemaining) }
 
     private static func clock(_ s: Int) -> String {
-        s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
-                         : String(format: "%d:%02d", s / 60, s % 60)
+        String(format: "%d:%02d", s / 60, s % 60)
     }
 
     var runWindow: (start: Date, end: Date)? { phase == .running ? startedAt.map { ($0, endsAt) } : nil }

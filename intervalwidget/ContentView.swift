@@ -196,12 +196,6 @@ struct BlockReadout: View {
     }
 }
 
-private func fmt(_ minutes: Int) -> String {
-    if minutes < 60 { return "\(minutes)m" }
-    let h = minutes / 60, m = minutes % 60
-    return m > 0 ? "\(h)h \(m)m" : "\(h)h"
-}
-
 private struct AddedNote: View {
     let timerManager: IntervalTimerManager
     var body: some View {
@@ -322,7 +316,7 @@ struct TodayView: View {
             caption("Today")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
                 Tile(value: "\(t.doneCount)", label: "Done", color: NotchTheme.accent)
-                Tile(value: t.focusedSeconds < 60 ? "0m" : fmt(t.focusedSeconds / 60), label: "Focused", color: .white)
+                Tile(value: "\(t.focusedSeconds / 60)m", label: "Focused", color: .white)
                 Tile(value: over.map { String(format: "%.1f×", $0) } ?? "–", label: "Over estimate",
                      color: (over ?? 0) > 1 ? NotchTheme.warn : .white)
                 Tile(value: "\(t.notDoneCount)", label: "Not done", color: .white)

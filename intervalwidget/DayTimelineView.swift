@@ -19,8 +19,7 @@ private func gutter(_ d: Date) -> String {
     return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
 private func span(_ s: TimeInterval) -> String {
-    let m = max(Int((s / 60).rounded()), 0)
-    return m % 60 == 0 ? "\(m / 60)h" : m < 60 ? "\(m)m" : "\(m / 60)h \(m % 60)m"
+    "\(max(Int((s / 60).rounded()), 0))m"
 }
 private func band(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
