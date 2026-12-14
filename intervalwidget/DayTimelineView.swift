@@ -291,22 +291,27 @@ private struct BlockView: View {
         switch block.kind {
         case .running where tall:
             VStack(alignment: .leading, spacing: 1) {
-                Text(block.title).font(.system(size: 12, weight: .bold)).lineLimit(1)
+                MarqueeText(text: block.title, font: .system(size: 12, weight: .bold), active: hovering)
                 Text("\(range) · \(left)").font(.system(size: 10, weight: .semibold)).lineLimit(1)
             }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
         case .running:
             HStack(spacing: 4) {
-                Text(block.title).font(.system(size: 11, weight: .bold)).lineLimit(1)
+                MarqueeText(text: block.title, font: .system(size: 11, weight: .bold), active: hovering)
                 Text("· \(left)").font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
             }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
         case .queued:
             HStack(spacing: 6) {
-                Text(block.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                MarqueeText(text: block.title, font: .system(size: 11, weight: .semibold), active: hovering)
                 Spacer(minLength: 4)
                 if canStart && (hovering || isNext) {
-                    Button(action: start) { Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14) }
-                        .buttonStyle(.plain).foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
-                        .background(NotchTheme.accent, in: Capsule()).help("Start now").accessibilityLabel("Start \(block.title) now")
+                    Button(action: start) {
+                        Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14)
+                            .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
+                            .background(NotchTheme.accent, in: Capsule())
+                            .frame(width: 26, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).highPriorityGesture(TapGesture().onEnded(start))
+                    .help("Start now").accessibilityLabel("Start \(block.title) now")
                 }
                 Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
                     .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
@@ -315,12 +320,49 @@ private struct BlockView: View {
         default:
             HStack(spacing: 5) {
                 if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
-                Text(block.title).font(.system(size: 11)).lineLimit(1)
+                MarqueeText(text: block.title, font: .system(size: 11), active: hovering)
                 Spacer(minLength: 4)
                 Text("\(Int((block.end.timeIntervalSince(block.start) / 60).rounded()))m")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }.foregroundStyle(ink)
         }
+    }
+}
+
+private struct MarqueeText: View {
+    let text: String
+    let font: Font
+    let active: Bool
+    @State private var box = 0.0
+    @State private var full = 0.0
+    @State private var shift = 0.0
+
+    var body: some View {
+        let scrolls = active && full > box + 1
+        Text(text).font(font).lineLimit(1).fixedSize(horizontal: scrolls, vertical: false)
+            .offset(x: scrolls ? shift : 0)
+            .frame(width: scrolls ? box : nil, alignment: .leading)
+            .clipped()
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { box = $0 }
+            .background(alignment: .leading) {
+                Text(text).font(font).fixedSize().hidden()
+                    .onGeometryChange(for: Double.self) { $0.size.width } action: { full = $0 }
+            }
+            .task(id: scrolls) {
+                shift = 0
+                guard scrolls else { return }
+                let distance = full - box
+                let glide = max(distance / 40, 0.6)
+                do {
+                    while true {
+                        try await Task.sleep(for: .seconds(0.7))
+                        withAnimation(.linear(duration: glide)) { shift = -distance }
+                        try await Task.sleep(for: .seconds(glide + 1.2))
+                        withAnimation(.easeInOut(duration: 0.35)) { shift = 0 }
+                        try await Task.sleep(for: .seconds(0.35))
+                    }
+                } catch {}
+            }
     }
 }
 

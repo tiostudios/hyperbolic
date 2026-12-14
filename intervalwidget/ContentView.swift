@@ -54,7 +54,7 @@ struct ContentView: View {
         .frame(width: NotchLayout.contentSize.width, height: NotchLayout.contentSize.height)
         .preferredColorScheme(.dark)
         .tint(NotchTheme.accent)
-        .onChange(of: timerManager.phase) { _, _ in selectedTab = landing }
+        .onChange(of: timerManager.phase) { _, phase in if !(phase == .running && selectedTab == .queue) { selectedTab = landing } }
         .onChange(of: open) { _, _ in selectedTab = landing }
         .onChange(of: nowEnabled) { _, on in if !on && selectedTab == .now { selectedTab = .queue } }
     }
