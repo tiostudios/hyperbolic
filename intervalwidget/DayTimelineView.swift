@@ -18,9 +18,6 @@ private func gutter(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return String(format: "%d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
-private func span(_ s: TimeInterval) -> String {
-    "\(max(Int((s / 60).rounded()), 0))m"
-}
 private func band(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour, .minute], from: d)
     return c.minute == 0 ? String(format: "%02d", c.hour ?? 0) : String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
@@ -101,22 +98,19 @@ private struct DayPlan: View {
 
     var body: some View {
         let all = blocks(moving: moving)
-        let planEnd = all.filter { $0.kind == .running || $0.kind == .queued }.map(\.end).max()
-        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - 36)
+        let hasPlan = all.contains { $0.kind == .running || $0.kind == .queued }
+        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - (hasPlan ? 21 : 36))
         let earliest = DayLayout.snap(anchor, up: true)
         let lanes = DayLayout.lanes(all.filter { $0.kind != .queued })
         let nextUp = all.first { $0.kind == .queued }?.id
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Today's plan").font(.system(size: 20, weight: .bold))
-                    Spacer()
-                    Text("Drag to reorder").font(.system(size: 11)).foregroundStyle(Color(white: 0.45))
+                Text("Today's plan").font(.system(size: 20, weight: .bold))
+                if !hasPlan {
+                    Text("Nothing planned · click the timeline to add a task")
+                        .font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(NotchTheme.dim)
                 }
-                Text(planEnd.map { "Plan ends \(clock($0)) · \(all.filter { $0.kind == .queued }.count) queued · \(span($0.timeIntervalSince(now)))" }
-                     ?? "Nothing planned · click the timeline to add a task")
-                    .font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
-                    .foregroundStyle(planEnd.map { DayLayout.endsPastMidnight(planEnd: $0, now: now) } == true ? NotchTheme.warn : NotchTheme.dim)
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             .onTapGesture { closeEditor() }

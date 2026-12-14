@@ -137,11 +137,6 @@ enum DayLayout {
         return pins.contains { $0.id != id && $0.start < end && $0.end > start }
     }
 
-    static func endsPastMidnight(planEnd: Date, now: Date, cal: Calendar = .current) -> Bool {
-        let wake = now.addingTimeInterval(-TimeInterval(sleepHours * 3600))
-        return planEnd >= cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: wake)!)
-    }
-
     static func window(now: Date, cal: Calendar = .current) -> (Date, Date) {
         let hourStart = cal.dateInterval(of: .hour, for: now.addingTimeInterval(-7200))!.start
         let today = cal.startOfDay(for: now)

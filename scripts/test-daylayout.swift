@@ -94,9 +94,6 @@ import Foundation
 
         let e = DayLayout.layout(now: at(13, 22), blocks: [block(at(13, 22), at(14, 0, 30))], availableHeight: 400, cal: cal)
         assert(e.windowEnd == at(14, 8), "window reaches morning")
-        assert(DayLayout.endsPastMidnight(planEnd: at(14, 0, 30), now: at(13, 22), cal: cal), "past midnight")
-        assert(!DayLayout.endsPastMidnight(planEnd: at(13, 17, 50), now: at(13, 14, 20), cal: cal), "evening plan is fine")
-        assert(DayLayout.endsPastMidnight(planEnd: at(14, 2, 10), now: at(14, 1, 10), cal: cal), "after midnight, still flagged")
         print("daylayout ok")
     }
 }
