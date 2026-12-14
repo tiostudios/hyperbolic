@@ -6,8 +6,10 @@ enum FullScreenDetector {
         screenBounds: CGRect,
         frontmostPID: pid_t,
         windows: [(pid: pid_t, layer: Int, bounds: CGRect)],
-        safeAreaTopInset: CGFloat = 0
+        safeAreaTopInset: CGFloat = 0,
+        menuBarVisible: Bool = false
     ) -> Bool {
+        guard !menuBarVisible else { return false }
         for window in windows {
             guard window.pid == frontmostPID, window.layer == 0 else { continue }
             let b = window.bounds
@@ -37,7 +39,19 @@ enum FullScreenDetector {
         let cgBounds = CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY,
                               width: screen.frame.width, height: screen.frame.height)
         return isFullScreen(screenBounds: cgBounds, frontmostPID: frontApp.processIdentifier,
-                            windows: extractWindows(), safeAreaTopInset: screen.safeAreaInsets.top)
+                            windows: extractWindows(), safeAreaTopInset: screen.safeAreaInsets.top,
+                            menuBarVisible: isMenuBarVisible(on: cgBounds))
+    }
+
+    static func isMenuBarVisible(on screenBounds: CGRect) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let topEdge = CGRect(x: screenBounds.minX, y: screenBounds.minY, width: screenBounds.width, height: 1)
+        return list.contains { info in
+            guard info[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.mainMenuWindow)),
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary) else { return false }
+            return bounds.intersects(topEdge)
+        }
     }
 
     static func extractWindows() -> [(pid: pid_t, layer: Int, bounds: CGRect)] {

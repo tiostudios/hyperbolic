@@ -61,9 +61,11 @@ final class NotchController {
         monitors.append(nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reposition() }
         })
-        monitors.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateFullScreen() }
-        })
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            monitors.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateFullScreen() }
+            })
+        }
         if let click = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.mode != .pill, !self.rect(self.mode).contains(NSEvent.mouseLocation) else { return }
@@ -110,9 +112,10 @@ final class NotchController {
 
 
     private func tick() {
-        guard let panel, panel.isVisible else { return }
+        guard let panel else { return }
         ticks += 1
         if ticks % 20 == 0 { updateFullScreen() }
+        guard panel.isVisible else { return }
         followMouse(panel)
 
         let m = mode

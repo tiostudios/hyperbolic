@@ -13,3 +13,6 @@ swiftc -parse-as-library -Onone -module-name daylayout scripts/test-daylayout.sw
 sc=$(mktemp -d)
 swiftc -parse-as-library -Onone -module-name screenchoice scripts/test-screenchoice.swift intervalwidget/Notch/ScreenChoice.swift -o "$sc/t" 2>&1
 "$sc/t"
+fs=$(mktemp -d)
+swiftc -parse-as-library -Onone -module-name fullscreen scripts/test-fullscreen.swift intervalwidget/Notch/FullScreenDetector.swift -o "$fs/t" 2>&1
+"$fs/t"
