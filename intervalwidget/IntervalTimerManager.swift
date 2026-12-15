@@ -501,8 +501,8 @@ final class IntervalTimerManager {
 
     private func beep(_ kind: String, _ fallback: String, say text: String) {
         let name = SoundPrefs.name(kind, fallback)
-        SoundPrefs.play(name)
-        Voice.say(text, after: name == SoundPrefs.none ? 0 : 0.6)
+        let duration = SoundPrefs.play(name)
+        Voice.say(text, after: duration > 0 ? duration + 0.15 : 0)
     }
 }
 
@@ -560,10 +560,16 @@ enum SoundPrefs {
         UserDefaults.standard.object(forKey: "sound.volume") == nil ? 1 : UserDefaults.standard.float(forKey: "sound.volume")
     }
 
-    static func play(_ name: String) {
-        guard name != none, let s = NSSound(named: name) else { return }
+    private static var playing: NSSound?
+
+    @discardableResult
+    static func play(_ name: String) -> TimeInterval {
+        playing?.stop()
+        guard name != none, let s = NSSound(named: name) else { return 0 }
+        playing = s
         s.volume = volume
         s.play()
+        return s.duration
     }
 
     static var systemMuted: Bool {
