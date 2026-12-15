@@ -381,21 +381,29 @@ import SQLite3
 
         sqlite3_exec(h, "UPDATE tasks SET dirty=0", nil, nil, nil)
         m.extend()
-        assert(field(id, "estimated_minutes") == "60" && field(id, "dirty") == "1", "+30 persisted as a normal write")
-        assert(abs(m.barLeft - 1) < 0.01 && m.barMarks.count == 5, "+30 grows the whole-run bar")
+        assert(field(id, "estimated_minutes") == "35" && field(id, "dirty") == "1", "+5 persisted as a normal write")
+        assert(abs(m.barLeft - 1) < 0.01 && m.barMarks.count == 3, "+5 grows the whole-run bar")
         assert(IntervalTimerManager.barMarks(total: 3060, every: 600) == [600, 1200, 1800, 2400, 3000].map { $0 / 3060.0 }, "marks every 10 min back from the end")
         assert(IntervalTimerManager.barMarks(total: 1200, every: 600) == [0.5])
-        assert(near(m.totalSecondsRemaining, 3600))
-        assert(field(id, "planned_minutes") == "30" && m.plannedMinutes == 30, "+30 leaves the plan alone")
+        assert(near(m.totalSecondsRemaining, 2100))
+        assert(field(id, "planned_minutes") == "30" && m.plannedMinutes == 30, "+5 leaves the plan alone")
         m.resizeRun(minutes: 90)
         assert(field(id, "estimated_minutes") == "90" && field(id, "planned_minutes") == "30", "running resize leaves the plan alone")
         m.extend()
-        assert(field(id, "estimated_minutes") == "120" && field(id, "planned_minutes") == "30")
+        assert(field(id, "estimated_minutes") == "95" && field(id, "planned_minutes") == "30")
+        m.nudgeExtend(by: -5)
+        assert(m.extendAmount == 5, "extend amount floors at 5")
+        for _ in 0..<20 { m.nudgeExtend(by: 5) }
+        assert(m.extendAmount == 60, "extend amount caps at 60")
+        m.nudgeExtend(by: -45)
+        m.extend()
+        assert(field(id, "estimated_minutes") == "110" && m.extendAmount == 5, "applies the chosen amount, then resets to 5")
+        m.extend()
 
         let relaunched = IntervalTimerManager()
         try await settle()
-        assert(relaunched.phase == .running && relaunched.activeTaskId == id && relaunched.estimatedTotalSeconds == 7200 && relaunched.plannedMinutes == 30, "relaunch keeps +30 and the plan")
-        assert(near(relaunched.totalSecondsRemaining, 7200) && relaunched.checkInMinutesRunning == 10)
+        assert(relaunched.phase == .running && relaunched.activeTaskId == id && relaunched.estimatedTotalSeconds == 6900 && relaunched.plannedMinutes == 30, "relaunch keeps +5 and the plan")
+        assert(near(relaunched.totalSecondsRemaining, 6900) && relaunched.checkInMinutesRunning == 10)
 
         let b = SyncRow(id: "B", title: "from B", estimated_minutes: 30, status: "running", created_at: ago(600),
                         started_at: ago(600), updated_at: "2099-01-01T00:00:00.000Z", check_in_minutes: 15)
@@ -416,10 +424,25 @@ import SQLite3
         try TaskStore.upsertRemote([c])
         m.syncRunning()
         assert(m.phase == .review && m.activeTaskId == "C" && m.actualSecondsWorked == 1800 && m.checkInMinutesRunning == 10, "null check-in = 10")
-        m.reviewDidFinish = true
-        m.submitReview()
+        m.submitReview(finished: true)
         try await settle()
         assert(m.phase == .idle && field("C", "status") == "done")
+
+        m.startQueued(QueueTask(name: "not done", minutes: 30))
+        let nd = m.activeTaskId!
+        m.finishEarly()
+        m.submitReview(finished: false)
+        try await settle()
+        assert(m.phase == .idle && field(nd, "status") == "not_done", "Not done saves not_done")
+
+        m.startQueued(QueueTask(name: "extend in review", minutes: 30))
+        let er = m.activeTaskId!
+        sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(620))' WHERE id='\(er)'", nil, nil, nil)
+        m.syncRunning()
+        m.finishEarly()
+        m.extend()
+        assert(m.phase == .running && field(er, "estimated_minutes") == "16" && near(m.totalSecondsRemaining, 340), "review +5 rounds worked up to the minute: \(field(er, "estimated_minutes")!)")
+        m.cancel()
 
         m.startQueued(QueueTask(name: "stop me", minutes: 30))
         let sid = m.activeTaskId!
@@ -450,7 +473,7 @@ import SQLite3
         m.extend()
         m.syncRunning()
         m.finishEarly()
-        assert(field(pin.taskId!, "planned_minutes") == "45" && field(pin.taskId!, "estimated_minutes") == "75" && m.plannedMinutes == 45)
+        assert(field(pin.taskId!, "planned_minutes") == "45" && field(pin.taskId!, "estimated_minutes") == "50" && m.plannedMinutes == 45)
         assert(abs(m.reviewRatio - 83.0 / 45) < 0.01, "review ratio is worked / planned: \(m.reviewRatio)")
         m.submitReview()
         try await settle()

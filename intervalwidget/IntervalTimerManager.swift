@@ -35,7 +35,7 @@ final class IntervalTimerManager {
 
     static let durations = [20, 30, 60, 90, 120]
     static let defaultTaskMinutes = 20
-        static let extendMinutes = 30
+        static let extendMinutes = 5
     static let defaultCheckIn = 10
 
 
@@ -61,7 +61,6 @@ final class IntervalTimerManager {
     private var noteTimer: Timer?
     var actualSecondsWorked: Int = 0
 
-    var reviewDidFinish: Bool = true
     var reviewComment: String = ""
     var timedOut: Bool = true
     var isSaving: Bool = false
@@ -173,7 +172,7 @@ final class IntervalTimerManager {
         beep("start", "Hero", say: "\(minutes) minutes. Go.")
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? "Untitled" : trimmed
-        reviewComment = ""; reviewDidFinish = true; saveError = nil
+        reviewComment = ""; saveError = nil
         do {
             _ = try TaskStore.startRun(id: taskId, title: title, estimatedMinutes: minutes,
                                        startedAt: Date(), checkInMinutes: Self.defaultCheckIn)
@@ -220,12 +219,18 @@ final class IntervalTimerManager {
         actualSecondsWorked = elapsed()
         stopTicking()
         self.timedOut = timedOut
-        reviewDidFinish = true
         phase = .review
     }
 
+    var extendAmount = extendMinutes
+
+    func nudgeExtend(by minutes: Int) {
+        extendAmount = min(60, max(Self.extendMinutes, extendAmount + minutes))
+    }
+
     func extend() {
-        let extra = Self.extendMinutes * 60
+        let extra = extendAmount * 60
+        extendAmount = Self.extendMinutes
         estimatedTotalSeconds = (phase == .review ? (elapsed() + 59) / 60 * 60 : estimatedTotalSeconds) + extra
         if let id = activeTaskId {
             do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
@@ -261,12 +266,11 @@ final class IntervalTimerManager {
     }
 
 
-    func submitReview(startNext: Bool = false) {
+    func submitReview(finished: Bool = true, startNext: Bool = false) {
         isSaving = true
         saveError = nil
 
         let pageId = activeTaskId
-        let finished = reviewDidFinish
         let comments = reviewComment
         let secs = actualSecondsWorked
 
@@ -300,7 +304,6 @@ final class IntervalTimerManager {
 
     private func finishReview() {
         reviewComment = ""
-        reviewDidFinish = true
         actualSecondsWorked = 0
         clearRun()
     }

@@ -104,25 +104,6 @@ private func caption(_ s: String) -> some View {
     Text(s.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(NotchTheme.dim)
 }
 
-private struct Pill: View {
-    let title: String
-    var selected = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: selected ? .bold : .semibold))
-                .frame(maxWidth: .infinity).frame(height: 32)
-                .foregroundStyle(selected ? Color(red: 0.02, green: 0.08, blue: 0.05) : Color(white: 0.93))
-                .background(selected ? NotchTheme.accent : Color(white: 0.10), in: Capsule())
-                .overlay(Capsule().stroke(style: StrokeStyle(lineWidth: 1, dash: [])).foregroundStyle(selected ? .clear : Color(white: 0.25)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 private struct Action: View {
     let title: String
     var subtitle: String? = nil
@@ -150,6 +131,21 @@ private struct Action: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.5 : 1)
+    }
+}
+
+private struct ExtendControl: View {
+    let timer: IntervalTimerManager
+    var disabled = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Action(title: "−", disabled: disabled || timer.extendAmount <= IntervalTimerManager.extendMinutes) { timer.nudgeExtend(by: -5) }
+                .frame(width: 26)
+            Action(title: "+\(timer.extendAmount) min", disabled: disabled) { timer.extend() }
+            Action(title: "+", disabled: disabled || timer.extendAmount >= 60) { timer.nudgeExtend(by: 5) }
+                .frame(width: 26)
+        }
     }
 }
 
@@ -242,7 +238,7 @@ struct RunningView: View {
 
             HStack(spacing: 8) {
                 Action(title: "Done", icon: "checkmark", primary: true) { t.finishEarly() }.frame(maxWidth: .infinity)
-                Action(title: "+30") { t.extend() }.frame(width: 64)
+                ExtendControl(timer: t).frame(width: 140)
                 Action(title: "Stop") { t.cancel() }.frame(width: 64)
             }
         }
@@ -268,23 +264,24 @@ struct ReviewView: View {
                     .font(.system(size: 12)).foregroundStyle(NotchTheme.dim)
             }
 
-            HStack(spacing: 6) {
-                Pill(title: "Done", selected: t.reviewDidFinish) { t.reviewDidFinish.toggle() }
-                Pill(title: "+30 min") { t.extend() }
-            }
-
             TextField("A few words on what got done", text: $timerManager.reviewComment)
                 .field().focused($noteFocused)
-                .onSubmit { save(false) }
+                .onSubmit { savePrimary() }
 
             if let e = t.saveError { Text(e).font(.system(size: 10)).foregroundStyle(.red) }
 
+            if let next = t.nextQueued {
+                Action(title: "Done · start next", subtitle: "\(next.name) · \(next.minutes)m", primary: true, disabled: t.isSaving) { savePrimary() }
+            } else {
+                Action(title: "Done", primary: true, disabled: t.isSaving) { savePrimary() }
+            }
+
             HStack(spacing: 8) {
-                Action(title: "Save & close", disabled: t.isSaving) { save(false) }
-                if let next = t.nextQueued {
-                    Action(title: "Save & start next", subtitle: "\(next.name) · \(next.minutes)m", primary: true, disabled: t.isSaving) { save(true) }
-                        .frame(maxWidth: .infinity)
+                if t.nextQueued != nil {
+                    Action(title: "Done", disabled: t.isSaving) { save(finished: true) }
                 }
+                Action(title: "Not done", disabled: t.isSaving) { save(finished: false) }
+                ExtendControl(timer: t, disabled: t.isSaving).frame(width: 140)
             }
             Spacer(minLength: 0)
         }
@@ -294,15 +291,21 @@ struct ReviewView: View {
         .onKeyPress(phases: .down) { press in
             guard !noteFocused else { return .ignored }
             switch press.characters.lowercased() {
-            case "d": t.reviewDidFinish = true
-            case "\r": save(false)
+            case "\r": savePrimary()
+            case "d": save(finished: true)
+            case "n": save(finished: false)
+            case "+": t.extend()
             default: return .ignored
             }
             return .handled
         }
     }
 
-    private func save(_ next: Bool) { if !timerManager.isSaving { timerManager.submitReview(startNext: next) } }
+    private func savePrimary() { save(finished: true, next: timerManager.nextQueued != nil) }
+
+    private func save(finished: Bool, next: Bool = false) {
+        if !timerManager.isSaving { timerManager.submitReview(finished: finished, startNext: next) }
+    }
 }
 
 
