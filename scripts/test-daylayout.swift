@@ -95,6 +95,16 @@ import Foundation
         assert(abs(n.y(n.windowEnd) - n.height) < 1e-6, "y(end) is height")
         assert(abs(n.date(n.y(at(14, 1, 10))).timeIntervalSince(at(14, 1, 10))) < 1, "date inverts y across bands")
 
+        let short = DayBlock(id: "s", title: "s", start: at(13, 13, 25), end: at(13, 13, 25).addingTimeInterval(461), kind: .done)
+        let sl = DayLayout.layout(now: at(13, 14), blocks: [short], cal: cal)
+        let ss = sl.span(short)!
+        assert(abs(ss.top - sl.y(at(13, 13, 25))) < 1e-9 && abs(ss.bottom - ss.top - DayLayout.minBlockHeight) < 1e-9, "an 8 min block starts at its start and is drawn at least min height")
+        assert(abs(clipped!.bottom - clipped!.top - (clip.y(at(13, 21, 21)))) < 1e-9, "a long block keeps its real height")
+        let next = DayBlock(id: "n", title: "n", start: at(13, 13, 33), end: at(13, 14), kind: .running)
+        assert(DayLayout.lanes([short, next]).mapValues(\.count) == ["s": 2, "n": 2], "a block starting under a short block's drawn end gets its own lane")
+        let later = DayBlock(id: "l", title: "l", start: at(13, 13, 40), end: at(13, 14), kind: .running)
+        assert(DayLayout.lanes([short, later]).mapValues(\.count) == ["s": 1, "l": 1], "past the drawn end there is no overlap")
+
         let e = DayLayout.layout(now: at(13, 22), blocks: [block(at(13, 22), at(14, 0, 30))], cal: cal)
         assert(e.windowEnd == at(14, 8), "window reaches morning")
         print("daylayout ok")

@@ -276,7 +276,6 @@ private struct BlockView: View {
     private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
 
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
-    private var fits: Bool { height >= 15 }
     private var tall: Bool { height >= 34 }
     private var left: String { "\(max(Int(block.end.timeIntervalSince(now) / 60), 0))m left" }
     private var ink: Color {
@@ -289,15 +288,12 @@ private struct BlockView: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            ZStack(alignment: .leading) {
-                shape
-                if fits { inside.padding(.horizontal, 8) }
-            }
-            .frame(width: fits ? width : 26, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            if !fits { Text(block.title).font(.system(size: 10)).foregroundStyle(ink).lineLimit(1).fixedSize() }
+        ZStack(alignment: .leading) {
+            shape
+            inside.padding(.horizontal, 8)
         }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { if block.kind == .queued { edit() } }

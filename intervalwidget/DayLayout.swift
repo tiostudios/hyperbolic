@@ -15,6 +15,8 @@ enum DayLayout {
     static let sleepHours = 8
     static let margin: TimeInterval = 600
     static let minBand: TimeInterval = 900
+    static let minBlockHeight = 28.0
+    static let minBlockSeconds = minBlockHeight / pointsPerHour * 3600
 
     struct Segment: Equatable { let start: Date; let end: Date; let collapsed: Bool }
     struct Label: Equatable { let time: Date; let y: Double }
@@ -47,7 +49,9 @@ enum DayLayout {
         }
 
         func span(_ b: DayBlock) -> (top: Double, bottom: Double)? {
-            b.end > windowStart && b.start < windowEnd ? (y(max(b.start, windowStart)), y(min(b.end, windowEnd))) : nil
+            guard b.end > windowStart && b.start < windowEnd else { return nil }
+            let top = y(max(b.start, windowStart))
+            return (top, max(y(min(b.end, windowEnd)), top + minBlockHeight))
         }
     }
 
@@ -90,8 +94,9 @@ enum DayLayout {
         for b in blocks.sorted(by: { $0.start < $1.start }) {
             if b.start >= clusterEnd { flush() }
             let lane = laneEnds.firstIndex { $0 <= b.start } ?? laneEnds.count
-            if lane == laneEnds.count { laneEnds.append(b.end) } else { laneEnds[lane] = b.end }
-            cluster.append((b.id, lane)); clusterEnd = max(clusterEnd, b.end)
+            let end = max(b.end, b.start.addingTimeInterval(minBlockSeconds))
+            if lane == laneEnds.count { laneEnds.append(end) } else { laneEnds[lane] = end }
+            cluster.append((b.id, lane)); clusterEnd = max(clusterEnd, end)
         }
         flush()
         return out
