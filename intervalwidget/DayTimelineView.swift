@@ -200,11 +200,11 @@ private struct DayPlan: View {
                             })
                     }
                     ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && lay.span($0) != nil }) { b in
-                        let (y0, y1) = lay.span(b)!
+                        let y1 = lay.span(b)!.bottom
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
-                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0), cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended) }
-                            .offset(x: Self.left + bw * Double(lane.lane), y: DayLayout.handleTop(blockTop: y0, bottom: y1 - 1))
+                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0) - DayLayout.handleClearance, cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended) }
+                            .offset(x: Self.left + bw * Double(lane.lane), y: DayLayout.handleTop(bottom: y1 - 1))
                     }
                     Text(gutter(now)).font(.system(size: 10, weight: .bold).monospacedDigit())
                         .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
@@ -276,7 +276,7 @@ private struct BlockView: View {
     private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
 
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
-    private var tall: Bool { height >= 34 }
+    private var compact: Bool { height < 32 }
     private var left: String { "\(max(Int(block.end.timeIntervalSince(now) / 60), 0))m left" }
     private var ink: Color {
         switch block.kind {
@@ -313,7 +313,7 @@ private struct BlockView: View {
 
     @ViewBuilder private var inside: some View {
         switch block.kind {
-        case .running where tall:
+        case .running where !compact:
             VStack(alignment: .leading, spacing: 1) {
                 MarqueeText(text: block.title, font: .system(size: 12, weight: .bold), active: hovering)
                 Text("\(range) · \(left)").font(.system(size: 10, weight: .semibold)).lineLimit(1)
@@ -332,14 +332,14 @@ private struct BlockView: View {
                         Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14)
                             .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
                             .background(NotchTheme.accent, in: Capsule())
-                            .frame(width: 26, height: 22).contentShape(Rectangle())
+                            .frame(width: 26, height: min(22, height)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).highPriorityGesture(TapGesture().onEnded(start))
                     .help("Start now").accessibilityLabel("Start \(block.title) now")
                 }
-                Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
+                Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : compact ? "\(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
                     .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
-                Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45))
+                if !compact { Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45)) }
             }.foregroundStyle(ink)
         default:
             HStack(spacing: 5) {

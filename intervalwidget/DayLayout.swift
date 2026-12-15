@@ -11,12 +11,12 @@ struct DayBlock: Identifiable, Equatable {
 
 enum DayLayout {
     static let bandHeight = 16.0
-    static let pointsPerHour = 120.0
+    static let pointsPerHour = 240.0
     static let sleepHours = 8
     static let margin: TimeInterval = 600
     static let minBand: TimeInterval = 900
-    static let minBlockHeight = 28.0
-    static let minBlockSeconds = minBlockHeight / pointsPerHour * 3600
+    static let minBlockSeconds: TimeInterval = 300
+    static let minBlockHeight = minBlockSeconds / 3600 * pointsPerHour
 
     struct Segment: Equatable { let start: Date; let end: Date; let collapsed: Bool }
     struct Label: Equatable { let time: Date; let y: Double }
@@ -130,10 +130,8 @@ enum DayLayout {
         max(Int(((Double(minutes) + dy / pointsPerHour * 60) / 5).rounded()) * 5, floor)
     }
 
-    static let handleHeight = 14.0, handleReach = 10.0
-    static func handleTop(blockTop: Double, bottom: Double) -> Double {
-        bottom - blockTop < 24 ? bottom : bottom - handleHeight / 2
-    }
+    static let handleHeight = 10.0, handleReach = 10.0, handleClearance = 60.0
+    static func handleTop(bottom: Double) -> Double { bottom - handleHeight / 2 }
     static func nearBottom(y: Double, bottoms: [Double]) -> Bool { bottoms.contains { y >= $0 - handleHeight / 2 && y <= $0 + handleReach } }
 
     static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
