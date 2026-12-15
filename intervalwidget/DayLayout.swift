@@ -30,13 +30,25 @@ enum DayLayout {
     struct PartSpan: Equatable { let part: DayPart; let top: Double; let bottom: Double }
 
     static let dayParts = [
-        DayPart(name: "☕ Breakfast", kind: .meal, startHour: 8, endHour: 9),
+        DayPart(name: "Breakfast", kind: .meal, startHour: 8, endHour: 9),
         DayPart(name: "Morning", kind: .work, startHour: 9, endHour: 12),
-        DayPart(name: "🍝 Lunch", kind: .meal, startHour: 12, endHour: 14),
+        DayPart(name: "Lunch", kind: .meal, startHour: 12, endHour: 14),
         DayPart(name: "Afternoon", kind: .work, startHour: 14, endHour: 18),
-        DayPart(name: "🍽 Dinner", kind: .meal, startHour: 18, endHour: 20),
+        DayPart(name: "Dinner", kind: .meal, startHour: 18, endHour: 20),
         DayPart(name: "Evening", kind: .evening, startHour: 20, endHour: 24),
     ]
+
+    static func status(now: Date, cal: Calendar = .current) -> String {
+        let today = cal.startOfDay(for: now)
+        func at(_ hour: Int, _ day: Date = today) -> Date { cal.date(byAdding: .hour, value: hour, to: day)! }
+        func title(_ p: DayPart) -> String { p.kind == .work ? "\(p.name) block" : p.name }
+        let next = dayParts.first { at($0.startHour) > now }.map { ($0, at($0.startHour)) }
+            ?? (dayParts[0], at(dayParts[0].startHour, cal.date(byAdding: .day, value: 1, to: today)!))
+        let c = cal.dateComponents([.hour, .minute], from: next.1)
+        let tail = "next: \(title(next.0)) \(String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))"
+        guard let cur = dayParts.first(where: { at($0.startHour) <= now && now < at($0.endHour) }) else { return "Night · \(tail)" }
+        return "\(title(cur)) · \(Int(at(cur.endHour).timeIntervalSince(now) / 60))m left · \(tail)"
+    }
 
     struct Result {
         let windowStart: Date

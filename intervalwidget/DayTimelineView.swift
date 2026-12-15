@@ -23,18 +23,19 @@ private func band(_ d: Date) -> String {
     return c.minute == 0 ? String(format: "%02d", c.hour ?? 0) : String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
 
-private func partTint(_ k: DayLayout.DayPart.Kind) -> Color {
+private func partColor(_ k: DayLayout.DayPart.Kind) -> Color {
     switch k {
-    case .meal: NotchTheme.warn.opacity(0.45)
-    case .work: NotchTheme.accent.opacity(0.35)
-    case .evening: Color(red: 0.45, green: 0.62, blue: 1).opacity(0.35)
+    case .meal: Color(red: 1, green: 0.62, blue: 0.30)
+    case .work: NotchTheme.accent
+    case .evening: Color(red: 0.50, green: 0.66, blue: 1)
     }
 }
 
 private struct DayPlan: View {
     let timerManager: IntervalTimerManager
     let now: Date
-    private static let left = 50.0
+    private static let left = 62.0
+    private static let hourX = 22.0
     private static let settle = Animation.spring(duration: 0.28, bounce: 0.15)
     @State private var moving: (id: String, start: Date)?
     @State private var dragPointer: (id: String, grab: Double, y: Double)?
@@ -160,6 +161,8 @@ private struct DayPlan: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Today's plan").font(.system(size: 20, weight: .bold))
+                Text(DayLayout.status(now: now)).font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(NotchTheme.dim)
                 if !hasPlan {
                     Text("Nothing planned · click the timeline to add a task")
                         .font(.system(size: 11)).lineLimit(1).minimumScaleFactor(0.7)
@@ -185,17 +188,22 @@ private struct DayPlan: View {
                         ForEach(lay.parts(), id: \.top) { s in
                             let lo = visible.height > 0 ? max(s.top, visible.minY) : s.top
                             let hi = visible.height > 0 ? min(s.bottom, visible.maxY) : s.bottom
-                            RoundedRectangle(cornerRadius: 1.5).fill(partTint(s.part.kind))
-                                .frame(width: 3, height: max(s.bottom - s.top - 2, 1)).offset(y: s.top + 1)
+                            RoundedRectangle(cornerRadius: 2).fill(partColor(s.part.kind).opacity(0.55))
+                                .frame(width: 4, height: max(s.bottom - s.top - 2, 1)).offset(y: s.top + 1)
                             if hi - lo > 24 {
-                                Text(s.part.name).font(.system(size: 8)).foregroundStyle(NotchTheme.dim.opacity(0.7)).lineLimit(1)
-                                    .frame(width: hi - lo - 8, height: 10).rotationEffect(.degrees(-90))
-                                    .position(x: 6.5, y: (lo + hi) / 2)
+                                ViewThatFits(in: .horizontal) {
+                                    Text(s.part.name.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(1.2).lineLimit(1)
+                                        .foregroundStyle(partColor(s.part.kind).opacity(0.9))
+                                    Color.clear.frame(width: 0, height: 0)
+                                }
+                                .frame(width: hi - lo - 8, height: 14).rotationEffect(.degrees(-90))
+                                .position(x: 13, y: (lo + hi) / 2)
                             }
                         }
                         ForEach(lay.labels, id: \.time) { l in
                             Text(gutter(l.time)).font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim)
-                                .frame(width: 40, alignment: .trailing).offset(y: l.y - 6)
+                                .frame(width: Self.left - Self.hourX - 6, alignment: .trailing).offset(x: Self.hourX, y: l.y - 6)
+                                .opacity(abs(l.y - lay.y(now)) < 12 ? 0 : 1)
                             Rectangle().fill(Color.white.opacity(0.07)).frame(width: w, height: 1).offset(x: Self.left, y: l.y)
                         }
                         ForEach(lay.segments.filter(\.collapsed), id: \.start) { s in
@@ -208,7 +216,7 @@ private struct DayPlan: View {
                             .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 4))
                             .offset(y: lay.y(s.start))
                         }
-                        Rectangle().fill(NotchTheme.accent).frame(width: geo.size.width - 40, height: 2).offset(x: 40, y: lay.y(now) - 1)
+                        Rectangle().fill(NotchTheme.accent).frame(width: w, height: 2).offset(x: Self.left, y: lay.y(now) - 1)
                     }
                     .allowsHitTesting(false)
                     if let b = all.first(where: { $0.id == moving?.id }), let target = lay.span(b) {
@@ -256,8 +264,8 @@ private struct DayPlan: View {
                     }
                     Text(gutter(now)).font(.system(size: 10, weight: .bold).monospacedDigit())
                         .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
-                        .frame(width: 40, height: 16).background(NotchTheme.accent, in: Capsule())
-                        .offset(y: lay.y(now) - 8).allowsHitTesting(false)
+                        .frame(width: Self.left - Self.hourX, height: 16).background(NotchTheme.accent, in: Capsule())
+                        .offset(x: Self.hourX, y: lay.y(now) - 8).allowsHitTesting(false)
                     if let d = draft {
                         editor(at: d).frame(width: w).offset(x: Self.left, y: min(lay.y(d), max(lay.height - (editing == nil ? 76 : 112), 0))).zIndex(2)
                     }
@@ -321,11 +329,13 @@ private struct BlockView: View {
     let remove: () -> Void
     let edit: () -> Void
     @State private var hovering = false
+    @Environment(\.notchExpanded) private var open
 
     private var minutes: Int { Int((block.end.timeIntervalSince(block.start) / 60).rounded()) }
 
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
     private var compact: Bool { height < 32 }
+    private var tall: Bool { height >= 44 }
     private var left: String { "\(max(Int(block.end.timeIntervalSince(now) / 60), 0))m left" }
     private var ink: Color {
         switch block.kind {
@@ -337,14 +347,15 @@ private struct BlockView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: tall ? .topLeading : .leading) {
             shape
-            inside.padding(.horizontal, 8)
+            inside.padding(.horizontal, 8).padding(.top, tall ? 8 : 0)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .onChange(of: open) { _, o in if !o { hovering = false } }
         .onTapGesture(count: 2) { if block.kind == .queued { edit() } }
         .contextMenu { if block.kind == .queued { Button("Delete", role: .destructive, action: remove) } }
         .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.title)

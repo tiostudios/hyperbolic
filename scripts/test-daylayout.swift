@@ -19,13 +19,20 @@ import Foundation
         assert(abs(a.date(a.y(at(13, 15)) + 20).timeIntervalSince(at(13, 15, 5))) < 1e-3, "a 5 min step is 20pt")
 
         let parts = a.parts(cal: cal)
-        assert(parts.map(\.part.name) == ["🍝 Lunch", "Afternoon", "🍽 Dinner", "Evening"], "parts before the window are dropped: \(parts.map(\.part.name))")
+        assert(parts.map(\.part.name) == ["Lunch", "Afternoon", "Dinner", "Evening"], "parts before the window are dropped: \(parts.map(\.part.name))")
         assert(parts[0].top == 0 && abs(parts[0].bottom - a.y(at(13, 14))) < 1e-9, "lunch is clipped to the window start")
         assert(abs(parts[3].top - a.y(at(13, 20))) < 1e-9 && abs(parts[3].bottom - a.y(at(14, 0))) < 1e-9, "evening ends at midnight")
         assert(parts.allSatisfy { $0.bottom <= a.y(at(14, 0)) }, "nothing inside tomorrow's sleep band")
         let night = DayLayout.layout(now: at(13, 0, 30), blocks: [], cal: cal)
         assert(night.parts(cal: cal).map(\.part.name) == ["Evening"] && night.parts(cal: cal)[0].top == 0, "after midnight only yesterday's evening shows: \(night.parts(cal: cal))")
         assert(DayLayout.layout(now: at(13, 5), blocks: [], cal: cal).parts(cal: cal).isEmpty, "a window that is all sleep has no parts")
+
+        assert(DayLayout.dayParts.allSatisfy { $0.name.unicodeScalars.allSatisfy(\.isASCII) }, "no emoji in part names")
+        assert(DayLayout.status(now: at(13, 15, 2), cal: cal) == "Afternoon block · 178m left · next: Dinner 18:00", DayLayout.status(now: at(13, 15, 2), cal: cal))
+        assert(DayLayout.status(now: at(13, 12), cal: cal) == "Lunch · 120m left · next: Afternoon block 14:00", "a part starts at its hour")
+        assert(DayLayout.status(now: at(13, 8, 30), cal: cal) == "Breakfast · 30m left · next: Morning block 09:00", "breakfast")
+        assert(DayLayout.status(now: at(13, 23, 59), cal: cal) == "Evening · 1m left · next: Breakfast 08:00", "evening points at tomorrow's breakfast")
+        assert(DayLayout.status(now: at(13, 3), cal: cal) == "Night · next: Breakfast 08:00", "before 08:00 is night")
 
         let late = DayLayout.layout(now: at(13, 22), blocks: [DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued)], cal: cal)
         assert(late.windowEnd == at(14, 8), "evening window ends tomorrow 08:00")
