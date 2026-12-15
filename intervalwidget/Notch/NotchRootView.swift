@@ -41,6 +41,7 @@ private struct PillReadout: View {
     let edge: NotchEdge
 
     private var left: String {
+        if timer.inOvertime { return "\(timer.formattedRemaining)\nover" }
         let s = timer.totalSecondsRemaining
         return s < 600 ? String(format: "%d:%02d", s / 60, s % 60) : "\((s + 59) / 60)m"
     }
@@ -51,8 +52,9 @@ private struct PillReadout: View {
                 SegmentBar(timer: timer, vertical: true, thickness: 16, length: 170)
                 Text(left)
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(timer.inOvertime ? NotchTheme.warn : .white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.6)
             }
             .padding(.top, NotchLayout.flare + 8)
             .padding(.bottom, NotchLayout.flare + 18)

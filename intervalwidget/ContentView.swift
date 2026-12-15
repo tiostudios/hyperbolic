@@ -157,13 +157,13 @@ struct SegmentBar: View {
     var notch: CGFloat = 1.5
 
     var body: some View {
-        let left = timer.barLeft, marks = timer.barMarks
+        let left = timer.barLeft, marks = timer.barMarks, fill = timer.inOvertime ? NotchTheme.warn : NotchTheme.accent
         let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
         GeometryReader { g in
             let len = vertical ? g.size.height : g.size.width
             ZStack(alignment: vertical ? .bottom : .leading) {
                 shape.fill(Color(red: 0.149, green: 0.149, blue: 0.149))
-                shape.fill(NotchTheme.accent)
+                shape.fill(fill)
                     .frame(width: vertical ? nil : len * left, height: vertical ? len * left : nil)
                     .animation(.linear(duration: 1), value: left)
                 ForEach(marks, id: \.self) { m in
@@ -186,7 +186,8 @@ struct BlockReadout: View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
             Text(timer.formattedRemaining)
                 .font(.system(size: 48, weight: .semibold, design: .rounded).monospacedDigit())
-            Text("/ \(timer.formattedBlock)").font(.system(size: 16)).foregroundStyle(.secondary)
+                .foregroundStyle(timer.inOvertime ? NotchTheme.warn : .primary)
+            Text(timer.inOvertime ? "over · \(timer.formattedBlock)" : "/ \(timer.formattedBlock)").font(.system(size: 16)).foregroundStyle(.secondary)
         }
         .lineLimit(1).minimumScaleFactor(0.5)
     }
@@ -292,9 +293,12 @@ struct ReviewView: View {
                     if t.nextQueued != nil {
                         Action(title: "Done", disabled: t.isSaving) { save(finished: true) }
                     }
-                    Action(title: "Not done", disabled: t.isSaving) { save(finished: false) }
+                    Action(title: "Keep going", disabled: t.isSaving) { t.keepGoing() }
                     ExtendControl(timer: t, disabled: t.isSaving).frame(width: 140)
                 }
+                Button("Mark as not done") { save(finished: false) }
+                    .buttonStyle(.borderless).font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
+                    .disabled(t.isSaving)
             }
             Spacer(minLength: 0)
         }
@@ -307,6 +311,7 @@ struct ReviewView: View {
             case "\r": savePrimary()
             case "d": save(finished: true)
             case "n": save(finished: false)
+            case "k": if !t.isSaving { t.keepGoing() }
             case "+": t.extend()
             default: return .ignored
             }

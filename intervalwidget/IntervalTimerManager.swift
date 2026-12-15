@@ -59,6 +59,7 @@ final class IntervalTimerManager {
     private var endsAt: Date { (startedAt ?? Date()).addingTimeInterval(TimeInterval(estimatedTotalSeconds)) }
     private var checkInEvery = 600
     private var checkInsDone = 0
+    private(set) var openEnded = false
     private var noteTimer: Timer?
     var actualSecondsWorked: Int = 0
 
@@ -79,7 +80,7 @@ final class IntervalTimerManager {
         floatTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.pushPins() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.phase != .idle, let id = self.activeTaskId else { return }
+                guard let self, self.phase == .running, let id = self.activeTaskId else { return }
                 try? TaskStore.saveProgress(taskId: id, actualSeconds: self.elapsed())
             }
         }
@@ -91,7 +92,7 @@ final class IntervalTimerManager {
             do { try TaskStore.pauseRunning(except: newest.id) } catch { print("Pause extra runs failed: \(error)") }
         }
         if phase == .review, let id = activeTaskId, (try? TaskStore.isOpen(taskId: id)) == false { dropRun() }
-        guard phase != .review else { return }
+        guard phase != .review || timedOut && rows.first?.id == activeTaskId else { return }
         guard let row = rows.first, let started = row.startedAt else {
             if phase == .running { dropRun() }
             return
@@ -102,7 +103,8 @@ final class IntervalTimerManager {
         estimatedTotalSeconds = row.estimatedMinutes * 60
         plannedMinutes = row.plannedMinutes
         checkInEvery = max(row.checkInMinutes ?? Self.defaultCheckIn, 1) * 60
-        if endsAt <= Date() {
+        openEnded = estimatedTotalSeconds > 0 && row.actualSeconds >= estimatedTotalSeconds
+        if endsAt <= Date() && !openEnded {
             enterReview(timedOut: true)
         } else {
             showRunning()
@@ -112,9 +114,11 @@ final class IntervalTimerManager {
 
     var isRunning: Bool { phase == .running }
 
-    var barLeft: Double { min(max(Double(totalSecondsRemaining) / Double(max(estimatedTotalSeconds, 1)), 0), 1) }
+    var inOvertime: Bool { phase == .running && openEnded }
 
-    var barMarks: [Double] { Self.barMarks(total: estimatedTotalSeconds, every: checkInEvery) }
+    var barLeft: Double { inOvertime ? 1 : min(max(Double(totalSecondsRemaining) / Double(max(estimatedTotalSeconds, 1)), 0), 1) }
+
+    var barMarks: [Double] { inOvertime ? [] : Self.barMarks(total: estimatedTotalSeconds, every: checkInEvery) }
 
     static func barMarks(total: Int, every: Int) -> [Double] {
         guard total > 0, every > 0 else { return [] }
@@ -123,13 +127,13 @@ final class IntervalTimerManager {
 
     var formattedBlock: String { Self.clock(estimatedTotalSeconds) }
 
-    var formattedRemaining: String { Self.clock(totalSecondsRemaining) }
+    var formattedRemaining: String { inOvertime ? "+\(Self.clock(overtimeSeconds))" : Self.clock(totalSecondsRemaining) }
 
     private static func clock(_ s: Int) -> String {
         String(format: "%d:%02d", s / 60, s % 60)
     }
 
-    var runWindow: (start: Date, end: Date)? { phase == .running ? startedAt.map { ($0, endsAt) } : nil }
+    var runWindow: (start: Date, end: Date)? { phase == .running ? startedAt.map { ($0, max(endsAt, Date())) } : nil }
 
     var checkInMinutesRunning: Int { checkInEvery / 60 }
 
@@ -195,7 +199,14 @@ final class IntervalTimerManager {
 
     private func showRunning() {
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSinceNow)))
-        checkInsDone = totalSecondsRemaining / max(checkInEvery, 1)
+        openEnded = openEnded && elapsed() >= estimatedTotalSeconds
+        if openEnded {
+            timedOut = true
+            actualSecondsWorked = elapsed()
+            checkInsDone = overtimeSeconds / max(checkInEvery, 1)
+        } else {
+            checkInsDone = totalSecondsRemaining / max(checkInEvery, 1)
+        }
         phase = .running
         startTicking()
     }
@@ -204,6 +215,7 @@ final class IntervalTimerManager {
         if phase == .review { actualSecondsWorked = elapsed(); return }
         let now = Date()
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
+        if openEnded { overtimeTick(); return }
         if totalSecondsRemaining == 0 { timeIsUp(); return }
         let marksLeft = totalSecondsRemaining / max(checkInEvery, 1)
         if marksLeft > checkInsDone { checkInsDone = marksLeft }
@@ -214,12 +226,29 @@ final class IntervalTimerManager {
         }
     }
 
+    private func overtimeTick() {
+        actualSecondsWorked = elapsed()
+        let marks = overtimeSeconds / max(checkInEvery, 1)
+        guard marks > checkInsDone else { return }
+        checkInsDone = marks
+        let m = overtimeSeconds / 60
+        beep("checkin", "Ping", say: "\(m) \(m == 1 ? "minute" : "minutes") over")
+    }
+
     private func timeIsUp() {
         beep("timeup", "Sosumi", say: "Time's up.")
         enterReview(timedOut: true)
     }
 
     func finishEarly() { enterReview(timedOut: false) }
+
+    func keepGoing() {
+        guard phase == .review, let id = activeTaskId else { return }
+        pendingSave = nil
+        openEnded = true
+        do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60, actualSeconds: elapsed()) } catch { print("Keep going save failed: \(error)") }
+        showRunning()
+    }
 
     private func enterReview(timedOut: Bool) {
         actualSecondsWorked = elapsed()
@@ -238,7 +267,7 @@ final class IntervalTimerManager {
         let extra = extendAmount * 60
         extendAmount = Self.extendMinutes
         pendingSave = nil
-        estimatedTotalSeconds = (phase == .review ? (elapsed() + 59) / 60 * 60 : estimatedTotalSeconds) + extra
+        estimatedTotalSeconds = (phase == .review || openEnded ? (elapsed() + 59) / 60 * 60 : estimatedTotalSeconds) + extra
         if let id = activeTaskId {
             do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
         }
@@ -267,6 +296,7 @@ final class IntervalTimerManager {
 
     private func clearRun() {
         startedAt = nil
+        openEnded = false
         activeTaskId = nil
         taskName = ""
         phase = .idle

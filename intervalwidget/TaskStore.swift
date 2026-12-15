@@ -92,8 +92,9 @@ nonisolated enum TaskStore {
             """, [stamp(), id])
     }
 
-    static func extendRun(taskId: String, estimatedMinutes: Int) throws {
-        try write("UPDATE tasks SET estimated_minutes=?, extensions=extensions+1, updated_at=?, dirty=1 WHERE id=?", [estimatedMinutes, stamp(), taskId])
+    static func extendRun(taskId: String, estimatedMinutes: Int, actualSeconds: Int? = nil) throws {
+        try write("UPDATE tasks SET estimated_minutes=?, actual_seconds=COALESCE(?, actual_seconds), extensions=extensions+1, updated_at=?, dirty=1 WHERE id=?",
+                  [estimatedMinutes, actualSeconds, stamp(), taskId])
     }
 
     static func resizeRun(taskId: String, estimatedMinutes: Int) throws {
@@ -137,11 +138,11 @@ nonisolated enum TaskStore {
                   []) { s in BacklogItem(id: text(s, 0)!, title: text(s, 1)!) }
     }
 
-    static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?, plannedMinutes: Int)] {
-        try query("SELECT id,title,estimated_minutes,started_at,check_in_minutes,COALESCE(planned_minutes,estimated_minutes) FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC, id DESC",
+    static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?, plannedMinutes: Int, actualSeconds: Int)] {
+        try query("SELECT id,title,estimated_minutes,started_at,check_in_minutes,COALESCE(planned_minutes,estimated_minutes),actual_seconds FROM tasks WHERE status='running' AND deleted_at IS NULL ORDER BY started_at DESC, id DESC",
                   []) { s in
             (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), date(text(s, 3)),
-             sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 4)), Int(sqlite3_column_int64(s, 5)))
+             sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 4)), Int(sqlite3_column_int64(s, 5)), Int(sqlite3_column_int64(s, 6)))
         }
     }
 
