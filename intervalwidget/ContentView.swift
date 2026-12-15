@@ -256,7 +256,12 @@ struct ReviewView: View {
         let t = timerManager
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                caption(t.timedOut ? "Time's up" : "Review")
+                HStack(spacing: 6) {
+                    caption(t.timedOut ? "Time's up" : "Review")
+                    if t.overtimeSeconds > 0 {
+                        Text(t.formattedOvertime).font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(NotchTheme.warn)
+                    }
+                }
                 Text(t.taskName).font(.system(size: 19, weight: .semibold)).lineLimit(2)
                 let ratio = t.reviewRatio
                 let tint = ratio > 1.2 ? NotchTheme.warn : ratio <= 1.0 ? NotchTheme.accent : NotchTheme.dim
@@ -270,18 +275,26 @@ struct ReviewView: View {
 
             if let e = t.saveError { Text(e).font(.system(size: 10)).foregroundStyle(.red) }
 
-            if let next = t.nextQueued {
+            if t.pendingSave != nil {
+                Text("Were you still working?").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 8) {
+                    Action(title: "Yes, count it", primary: true, disabled: t.isSaving) { t.resolveOvertime(stillWorking: true) }
+                    Action(title: "No, stopped at time's up", disabled: t.isSaving) { t.resolveOvertime(stillWorking: false) }
+                }
+            } else if let next = t.nextQueued {
                 Action(title: "Done · start next", subtitle: "\(next.name) · \(next.minutes)m", primary: true, disabled: t.isSaving) { savePrimary() }
             } else {
                 Action(title: "Done", primary: true, disabled: t.isSaving) { savePrimary() }
             }
 
-            HStack(spacing: 8) {
-                if t.nextQueued != nil {
-                    Action(title: "Done", disabled: t.isSaving) { save(finished: true) }
+            if t.pendingSave == nil {
+                HStack(spacing: 8) {
+                    if t.nextQueued != nil {
+                        Action(title: "Done", disabled: t.isSaving) { save(finished: true) }
+                    }
+                    Action(title: "Not done", disabled: t.isSaving) { save(finished: false) }
+                    ExtendControl(timer: t, disabled: t.isSaving).frame(width: 140)
                 }
-                Action(title: "Not done", disabled: t.isSaving) { save(finished: false) }
-                ExtendControl(timer: t, disabled: t.isSaving).frame(width: 140)
             }
             Spacer(minLength: 0)
         }
@@ -289,7 +302,7 @@ struct ReviewView: View {
         .focusable().focusEffectDisabled().focused($rootFocused)
         .onAppear { rootFocused = true }
         .onKeyPress(phases: .down) { press in
-            guard !noteFocused else { return .ignored }
+            guard !noteFocused, t.pendingSave == nil else { return .ignored }
             switch press.characters.lowercased() {
             case "\r": savePrimary()
             case "d": save(finished: true)

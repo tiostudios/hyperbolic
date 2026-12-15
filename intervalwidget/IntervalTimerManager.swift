@@ -37,6 +37,7 @@ final class IntervalTimerManager {
     static let defaultTaskMinutes = 20
         static let extendMinutes = 5
     static let defaultCheckIn = 10
+    static let askStillWorkingAfter = 15 * 60
 
 
     var phase: Phase = .idle
@@ -64,6 +65,7 @@ final class IntervalTimerManager {
     var reviewComment: String = ""
     var timedOut: Bool = true
     var isSaving: Bool = false
+    var pendingSave: (finished: Bool, startNext: Bool)? = nil
     var saveError: String? = nil
 
     private var ticker: Timer?
@@ -102,7 +104,6 @@ final class IntervalTimerManager {
         checkInEvery = max(row.checkInMinutes ?? Self.defaultCheckIn, 1) * 60
         if endsAt <= Date() {
             enterReview(timedOut: true)
-            actualSecondsWorked = estimatedTotalSeconds
         } else {
             showRunning()
         }
@@ -160,6 +161,10 @@ final class IntervalTimerManager {
 
     var reviewRatio: Double { Double(actualSecondsWorked) / 60 / Double(max(plannedMinutes, 1)) }
 
+    var overtimeSeconds: Int { timedOut ? max(0, actualSecondsWorked - estimatedTotalSeconds) : 0 }
+
+    var formattedOvertime: String { "+\(Self.clock(overtimeSeconds)) over" }
+
 
     func startQueued(_ task: QueueTask) {
         guard phase == .idle else { return }
@@ -196,6 +201,7 @@ final class IntervalTimerManager {
     }
 
     private func tick() {
+        if phase == .review { actualSecondsWorked = elapsed(); return }
         let now = Date()
         totalSecondsRemaining = max(0, Int(ceil(endsAt.timeIntervalSince(now))))
         if totalSecondsRemaining == 0 { timeIsUp(); return }
@@ -217,9 +223,9 @@ final class IntervalTimerManager {
 
     private func enterReview(timedOut: Bool) {
         actualSecondsWorked = elapsed()
-        stopTicking()
         self.timedOut = timedOut
         phase = .review
+        if timedOut { startTicking() } else { stopTicking() }
     }
 
     var extendAmount = extendMinutes
@@ -231,6 +237,7 @@ final class IntervalTimerManager {
     func extend() {
         let extra = extendAmount * 60
         extendAmount = Self.extendMinutes
+        pendingSave = nil
         estimatedTotalSeconds = (phase == .review ? (elapsed() + 59) / 60 * 60 : estimatedTotalSeconds) + extra
         if let id = activeTaskId {
             do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
@@ -244,7 +251,7 @@ final class IntervalTimerManager {
         let before = estimatedTotalSeconds
         defer { if estimatedTotalSeconds > before { pushPins() } }
         estimatedTotalSeconds = max(minutes * 60, (elapsed() + 60 + 59) / 60 * 60)
-        do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Resize save failed: \(error)") }
+        do { try TaskStore.resizeRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Resize save failed: \(error)") }
         showRunning()
     }
 
@@ -267,12 +274,26 @@ final class IntervalTimerManager {
 
 
     func submitReview(finished: Bool = true, startNext: Bool = false) {
+        if timedOut { actualSecondsWorked = elapsed() }
+        if overtimeSeconds > Self.askStillWorkingAfter {
+            pendingSave = (finished, startNext)
+            return
+        }
+        save(finished: finished, startNext: startNext, secs: actualSecondsWorked)
+    }
+
+    func resolveOvertime(stillWorking: Bool) {
+        guard let p = pendingSave else { return }
+        pendingSave = nil
+        save(finished: p.finished, startNext: p.startNext, secs: stillWorking ? elapsed() : estimatedTotalSeconds)
+    }
+
+    private func save(finished: Bool, startNext: Bool, secs: Int) {
         isSaving = true
         saveError = nil
 
         let pageId = activeTaskId
         let comments = reviewComment
-        let secs = actualSecondsWorked
 
         Task {
             do {
@@ -297,13 +318,14 @@ final class IntervalTimerManager {
     }
 
     private func dropRun() {
-        stopTicking()
         Voice.stop()
         finishReview()
     }
 
     private func finishReview() {
+        stopTicking()
         reviewComment = ""
+        pendingSave = nil
         actualSecondsWorked = 0
         clearRun()
     }

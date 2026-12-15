@@ -47,6 +47,20 @@ describe("mcp", () => {
     expect(old.data.tasks.map((t: any) => [t.planned_minutes, t.extended_minutes, t.ratio])).toEqual([[10, 0, 1]]);
     expect((await call("list_tasks", { from: "2026-12-05", to: "2026-12-05" })).data[0].planned_minutes).toBe(30);
   });
+  it("estimate_accuracy reports extended tasks and list_tasks shows extensions", async () => {
+    await SELF.fetch("https://x/api/tasks", { method: "PUT", headers: { ...bearer, "Content-Type": "application/json" }, body: JSON.stringify({ tasks: [
+      row({ id: "x1", estimated_minutes: 25, planned_minutes: 15, actual_seconds: 24 * 60, extensions: 2, created_at: "2026-12-06T09:00:00.000Z", finished_at: "2026-12-06T09:30:00.000Z", updated_at: "2026-12-06T09:30:00.000Z" }),
+      row({ id: "x2", estimated_minutes: 35, planned_minutes: 30, actual_seconds: 36 * 60, extensions: 1, created_at: "2026-12-06T10:00:00.000Z", finished_at: "2026-12-06T10:40:00.000Z", updated_at: "2026-12-06T10:40:00.000Z" }),
+      row({ id: "x3", estimated_minutes: 20, planned_minutes: 20, actual_seconds: 19 * 60, created_at: "2026-12-06T11:00:00.000Z", finished_at: "2026-12-06T11:20:00.000Z", updated_at: "2026-12-06T11:20:00.000Z" }),
+    ] }) });
+    const { data } = await call("estimate_accuracy", { from: "2026-12-06", to: "2026-12-06" });
+    expect([data.count, data.extended_count, data.extended_share, data.extended_avg_extra_minutes]).toEqual([3, 2, 0.67, 7.5]);
+    expect(data.tasks.map((t: any) => t.extensions)).toEqual([2, 1, 0]);
+    const none = await call("estimate_accuracy", { from: "2026-11-01", to: "2026-11-01" });
+    expect([none.data.extended_count, none.data.extended_share, none.data.extended_avg_extra_minutes]).toEqual([0, null, null]);
+    const listed = (await call("list_tasks", { from: "2026-12-06", to: "2026-12-06" })).data;
+    expect(Object.fromEntries(listed.map((t: any) => [t.id, t.extensions]))).toEqual({ x1: 2, x2: 1, x3: 0 });
+  });
   it("uses tz for local days", async () => {
     expect((await call("day_summary", { date: "2026-12-02" })).data.tasks.map((t: any) => t.id)).toEqual(["late"]);
     expect((await call("day_summary", { date: "2026-12-02", tz: "UTC" })).data.tasks).toEqual([]);

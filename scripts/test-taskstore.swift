@@ -10,6 +10,8 @@ import SQLite3
         case "migrate4": try await migrate4()
         case "migrate5": try await migrate5()
         case "migrate6": try await migrate6()
+        case "migrate7": try await migrate7()
+        case "overtime": try await overtime()
         case "backlog": try await backlog()
         case "runs": try await runs()
         case "crossmac": try await crossMac()
@@ -47,7 +49,7 @@ import SQLite3
         assert(q.count == 1 && q[0].id == "c")
 
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "PRAGMA user_version") == "7")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE check_in_minutes IS NULL AND planned_start IS NULL") == "3", "v1 rows get the v3 and v4 columns too")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE planned_minutes = estimated_minutes") == "3", "v1 rows get planned_minutes backfilled")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='a'") == "2026-01-01T10:20:00.000Z", "finished_at wins")
@@ -206,7 +208,7 @@ import SQLite3
         let running = try TaskStore.fetchRunning()
         assert(running.count == 1 && running[0].checkInMinutes == nil && running[0].estimatedMinutes == 30)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "PRAGMA user_version") == "7")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v3 migration must not re-upload rows")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='r'") == "2026-01-02T10:01:00.000Z")
         sqlite3_close(h2)
@@ -232,7 +234,7 @@ import SQLite3
         let q = try await TaskStore.fetchQueued()
         assert(q.count == 1 && q[0].id == "q" && q[0].estimatedMinutes == 60 && q[0].plannedStart == nil)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "PRAGMA user_version") == "7")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v4 migration must not re-upload rows")
         assert(scalar(h2, "SELECT check_in_minutes||comments||updated_at FROM tasks WHERE id='q'") == "15note2026-01-02T10:00:00.000Z", "row intact")
         sqlite3_close(h2)
@@ -261,7 +263,7 @@ import SQLite3
         TaskStore.dbURL = url
         _ = try await TaskStore.fetchQueued()
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "PRAGMA user_version") == "7")
         assert(scalar(h2, "SELECT group_concat(id||planned_minutes, ',') FROM (SELECT * FROM tasks ORDER BY id)") == "d83,q60", "backfill = estimated_minutes")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v5 migration must not re-upload rows")
         assert(scalar(h2, "SELECT planned_start||updated_at FROM tasks WHERE id='q'") == "2026-01-02T15:00:00.000Z2026-01-02T10:00:00.000Z", "row intact")
@@ -291,12 +293,110 @@ import SQLite3
         let none = try TaskStore.fetchBacklog()
         assert(none.isEmpty)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "PRAGMA user_version") == "7")
         assert(scalar(h2, "SELECT group_concat(id||backlog||planned_minutes, ',') FROM (SELECT * FROM tasks ORDER BY id)") == "d030,q060", "backlog defaults to 0, plan kept")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v6 migration must not re-upload rows")
         assert(scalar(h2, "SELECT planned_start||updated_at||comments FROM tasks WHERE id='q'") == "2026-01-02T15:00:00.000Z2026-01-02T10:00:00.000Zn", "row intact")
         sqlite3_close(h2)
         print("v6 migration OK")
+    }
+
+    static func migrate7() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("v6-\(UUID().uuidString)/intervals.sqlite")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let h = rawOpen(url)
+        let v6 = """
+            CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, estimated_minutes INTEGER NOT NULL,
+              actual_seconds INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL CHECK(status IN ('queued','running','paused','done','not_done')),
+              comments TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, deleted_at TEXT,
+              updated_at TEXT NOT NULL DEFAULT '', dirty INTEGER NOT NULL DEFAULT 0, check_in_minutes INTEGER, planned_start TEXT, planned_minutes INTEGER,
+              backlog INTEGER NOT NULL DEFAULT 0);
+            PRAGMA user_version = 6;
+            INSERT INTO tasks VALUES('d','done',83,4980,'done','','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','2026-01-02T11:23:00Z',NULL,'2026-01-02T11:23:00.000Z',0,NULL,NULL,30,0);
+            INSERT INTO tasks VALUES('b','idea',20,0,'queued','n','2026-01-02T10:00:00Z',NULL,NULL,NULL,'2026-01-02T10:00:00.000Z',0,NULL,NULL,20,1);
+            """
+        assert(sqlite3_exec(h, v6, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(h)
+        TaskStore.dbURL = url
+        let bl = try TaskStore.fetchBacklog()
+        assert(bl.map(\.id) == ["b"], "backlog kept")
+        let h2 = rawOpen(url)
+        assert(scalar(h2, "PRAGMA user_version") == "7")
+        assert(scalar(h2, "SELECT group_concat(id||extensions||backlog||planned_minutes, ',') FROM (SELECT * FROM tasks ORDER BY id)") == "b0120,d0030", "extensions defaults to 0, rest kept")
+        assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v7 migration must not re-upload rows")
+        assert(scalar(h2, "SELECT actual_seconds||updated_at||comments FROM tasks WHERE id='d'") == "49802026-01-02T11:23:00.000Z", "row intact")
+        sqlite3_close(h2)
+        print("v7 migration OK")
+    }
+
+    static func overtime() async throws {
+        TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("ot-\(UUID().uuidString)/intervals.sqlite")
+        _ = try TaskStore.fetchRunning()
+        let h = rawOpen(TaskStore.dbURL)
+        func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
+        func settle() async throws { try await Task.sleep(nanoseconds: 50_000_000) }
+        func near(_ a: Int, _ b: Int) -> Bool { abs(a - b) <= 2 }
+        let iso = ISO8601DateFormatter()
+        func ago(_ s: Int) -> String { iso.string(from: Date().addingTimeInterval(-TimeInterval(s))) }
+        func timedOutRun(_ name: String, overtime: Int, _ m: IntervalTimerManager) -> String {
+            m.startQueued(QueueTask(name: name, minutes: 15))
+            let id = m.activeTaskId!
+            sqlite3_exec(h, "UPDATE tasks SET started_at='\(ago(15 * 60 + overtime))' WHERE id='\(id)'", nil, nil, nil)
+            m.syncRunning()
+            return id
+        }
+
+        let m = IntervalTimerManager()
+        try await settle()
+        let a = timedOutRun("four over", overtime: 240, m)
+        assert(m.phase == .review && m.timedOut, "past the end opens Time's up")
+        assert(near(m.actualSecondsWorked, 1140) && near(m.overtimeSeconds, 240), "worked includes overtime: \(m.actualSecondsWorked)")
+        assert(m.formattedOvertime.hasPrefix("+4:0") && m.formattedOvertime.hasSuffix(" over"), m.formattedOvertime)
+        assert(abs(m.reviewRatio - 19.0 / 15) < 0.01, "ratio uses worked incl. overtime: \(m.reviewRatio)")
+        m.submitReview(finished: true)
+        try await settle()
+        assert(m.phase == .idle && field(a, "status") == "done" && near(Int(field(a, "actual_seconds")!)!, 1140), "saved actual = planned + 4m, not capped at 900")
+
+        sqlite3_exec(h, "INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,started_at,updated_at) VALUES('R','restored',15,15,'running','\(ago(1500))','\(ago(1500))','2026-01-01T00:00:00.000Z')", nil, nil, nil)
+        let relaunched = IntervalTimerManager()
+        try await settle()
+        assert(relaunched.phase == .review && relaunched.activeTaskId == "R" && relaunched.timedOut, "restored past its end opens Time's up")
+        let atRestore = relaunched.actualSecondsWorked
+        assert(near(atRestore, 1500) && near(relaunched.overtimeSeconds, 600), "restore counts from started_at, not capped: \(atRestore)")
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+        relaunched.submitReview(finished: true)
+        try await settle()
+        assert(Int(field("R", "actual_seconds")!)! >= atRestore + 1, "restored run keeps counting until save")
+
+        let p = IntervalTimerManager()
+        try await settle()
+        let s = timedOutRun("long gap stop", overtime: 20 * 60, p)
+        p.submitReview(finished: true)
+        try await settle()
+        assert(p.phase == .review && p.pendingSave != nil && field(s, "status") == "running", "over 15 min asks before saving")
+        p.resolveOvertime(stillWorking: false)
+        try await settle()
+        assert(p.phase == .idle && field(s, "status") == "done" && field(s, "actual_seconds") == "900", "No saves the time's-up value: \(field(s, "actual_seconds")!)")
+
+        let y = timedOutRun("long gap yes", overtime: 20 * 60, p)
+        p.submitReview(finished: false)
+        assert(p.pendingSave?.finished == false, "Not done asks too")
+        p.resolveOvertime(stillWorking: true)
+        try await settle()
+        assert(field(y, "status") == "not_done" && near(Int(field(y, "actual_seconds")!)!, 2100), "Yes counts the overtime")
+
+        let e = timedOutRun("extend clears ask", overtime: 20 * 60 + 30, p)
+        p.submitReview(finished: true)
+        p.extend()
+        assert(p.phase == .running && p.pendingSave == nil && field(e, "estimated_minutes") == "41" && field(e, "extensions") == "1", "extend in review continues from real elapsed")
+        p.cancel()
+
+        let short = timedOutRun("under 15", overtime: 14 * 60, p)
+        p.submitReview(finished: true)
+        try await settle()
+        assert(p.pendingSave == nil && field(short, "status") == "done", "14 min over saves without asking")
+        print("overtime OK")
     }
 
     static func backlog() async throws {
@@ -341,6 +441,15 @@ import SQLite3
         assert(old.backlog == nil, "missing key decodes as nil")
         try TaskStore.upsertRemote([old])
         assert(field("o", "backlog") == "0", "old-client row lands on the plan")
+        assert(old.extensions == nil && field("o", "extensions") == "0", "missing extensions lands as 0")
+        var ext = SyncRow(id: "ex", title: "extended on B", status: "done", created_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", extensions: 3)
+        let extBack = try JSONDecoder().decode(SyncRow.self, from: try JSONEncoder().encode(ext))
+        assert(extBack == ext, "extensions survives JSON")
+        try TaskStore.upsertRemote([ext])
+        assert(field("ex", "extensions") == "3" && field("ex", "dirty") == "0", "pulled extensions stored")
+        ext.extensions = nil; ext.title = "old client edit"; ext.updated_at = "2026-02-02T00:00:00.000Z"
+        try TaskStore.upsertRemote([ext])
+        assert(field("ex", "title") == "old client edit" && field("ex", "extensions") == "3", "a row without extensions keeps the count")
 
         let m = IntervalTimerManager()
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -381,14 +490,14 @@ import SQLite3
 
         sqlite3_exec(h, "UPDATE tasks SET dirty=0", nil, nil, nil)
         m.extend()
-        assert(field(id, "estimated_minutes") == "35" && field(id, "dirty") == "1", "+5 persisted as a normal write")
+        assert(field(id, "estimated_minutes") == "35" && field(id, "dirty") == "1" && field(id, "extensions") == "1", "+5 persisted as a normal write and counted")
         assert(abs(m.barLeft - 1) < 0.01 && m.barMarks.count == 3, "+5 grows the whole-run bar")
         assert(IntervalTimerManager.barMarks(total: 3060, every: 600) == [600, 1200, 1800, 2400, 3000].map { $0 / 3060.0 }, "marks every 10 min back from the end")
         assert(IntervalTimerManager.barMarks(total: 1200, every: 600) == [0.5])
         assert(near(m.totalSecondsRemaining, 2100))
         assert(field(id, "planned_minutes") == "30" && m.plannedMinutes == 30, "+5 leaves the plan alone")
         m.resizeRun(minutes: 90)
-        assert(field(id, "estimated_minutes") == "90" && field(id, "planned_minutes") == "30", "running resize leaves the plan alone")
+        assert(field(id, "estimated_minutes") == "90" && field(id, "planned_minutes") == "30" && field(id, "extensions") == "1", "running resize leaves the plan and the extension count alone")
         m.extend()
         assert(field(id, "estimated_minutes") == "95" && field(id, "planned_minutes") == "30")
         m.nudgeExtend(by: -5)
@@ -399,6 +508,11 @@ import SQLite3
         m.extend()
         assert(field(id, "estimated_minutes") == "110" && m.extendAmount == 5, "applies the chosen amount, then resets to 5")
         m.extend()
+        assert(field(id, "extensions") == "4", "every extend counts")
+        let pushedExt = try TaskStore.fetchDirty().first { $0.id == id }
+        assert(pushedExt?.extensions == 4, "extensions pushed")
+        let extJson = String(data: try JSONEncoder().encode(pushedExt!), encoding: .utf8)!
+        assert(extJson.contains("\"extensions\":4"), extJson)
 
         let relaunched = IntervalTimerManager()
         try await settle()
@@ -423,7 +537,7 @@ import SQLite3
                         started_at: ago(2400), updated_at: "2099-01-03T00:00:00.000Z")
         try TaskStore.upsertRemote([c])
         m.syncRunning()
-        assert(m.phase == .review && m.activeTaskId == "C" && m.actualSecondsWorked == 1800 && m.checkInMinutesRunning == 10, "null check-in = 10")
+        assert(m.phase == .review && m.activeTaskId == "C" && near(m.actualSecondsWorked, 2400) && m.checkInMinutesRunning == 10, "null check-in = 10")
         m.submitReview(finished: true)
         try await settle()
         assert(m.phase == .idle && field("C", "status") == "done")
@@ -442,6 +556,7 @@ import SQLite3
         m.finishEarly()
         m.extend()
         assert(m.phase == .running && field(er, "estimated_minutes") == "16" && near(m.totalSecondsRemaining, 340), "review +5 rounds worked up to the minute: \(field(er, "estimated_minutes")!)")
+        assert(field(er, "extensions") == "1", "review extend counts")
         m.cancel()
 
         m.startQueued(QueueTask(name: "stop me", minutes: 30))
@@ -479,7 +594,7 @@ import SQLite3
         try await settle()
         assert(m.completedToday.first { $0.id == pin.taskId }?.plannedMinutes == 45)
         let o = m.overEstimate!
-        assert(abs(o - (1.0 + 83.0 / 45) / 2) < 0.02, "Over estimate = mean worked/planned over finished tasks: \(o)")
+        assert(abs(o - (40.0 / 30 + 83.0 / 45) / 2) < 0.02, "Over estimate = mean worked/planned over finished tasks, overtime included: \(o)")
         let fin = SyncRow(id: "F", title: "finished", estimated_minutes: 30, actual_seconds: 25 * 60, status: "done", created_at: ago(20 * 60),
                           started_at: ago(20 * 60), finished_at: ago(-5 * 60), updated_at: "2026-01-01T00:00:00.000Z")
         let onTop = SyncRow(id: "P1", title: "ai pinned", estimated_minutes: 30, created_at: ago(60), updated_at: "2026-01-01T00:00:01.000Z", planned_start: ago(60))
@@ -609,7 +724,7 @@ import SQLite3
         sqlite3_open(TaskStore.dbURL.path, &h)
         var s: OpaquePointer?
         sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
-        assert(sqlite3_column_int(s, 0) == 6); sqlite3_finalize(s)
+        assert(sqlite3_column_int(s, 0) == 7); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "PRAGMA journal_mode", -1, &s, nil); sqlite3_step(s)
         assert(String(cString: sqlite3_column_text(s, 0)) == "wal"); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "SELECT deleted_at FROM tasks WHERE id=?", -1, &s, nil)

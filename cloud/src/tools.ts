@@ -6,7 +6,7 @@ export const STATUSES = ["queued", "running", "paused", "done", "not_done"] as c
 const DEFAULT_TZ = "Europe/Madrid";
 const WHEN = "COALESCE(finished_at, started_at, created_at)";
 const PLANNED = "COALESCE(planned_minutes, estimated_minutes)";
-const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog";
+const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog, extensions";
 const LIVE = "tasks AS (SELECT * FROM main.tasks WHERE deleted_at IS NULL)";
 
 function tzOffset(ms: number, tz: string) {
@@ -63,10 +63,10 @@ export async function estimateAccuracy(db: D1Database, from?: string, to?: strin
   const end = to ?? today(tz);
   const start = from ?? addDays(end, -6);
   const rows = (await all(db,
-    `SELECT id, title, ${PLANNED} AS planned_minutes, estimated_minutes, actual_seconds FROM tasks
+    `SELECT id, title, ${PLANNED} AS planned_minutes, estimated_minutes, actual_seconds, extensions FROM tasks
      WHERE status = 'done' AND ${PLANNED} > 0
        AND julianday(${WHEN}) >= julianday(?) AND julianday(${WHEN}) < julianday(?) ORDER BY ${WHEN}`,
-    dayEdge(start, tz), dayEdge(end, tz, 1))) as { id: string; title: string; planned_minutes: number; estimated_minutes: number; actual_seconds: number }[];
+    dayEdge(start, tz), dayEdge(end, tz, 1))) as { id: string; title: string; planned_minutes: number; estimated_minutes: number; actual_seconds: number; extensions: number }[];
   const tasks = rows.map((r) => ({
     ...r,
     extended_minutes: r.estimated_minutes - r.planned_minutes,
@@ -74,7 +74,16 @@ export async function estimateAccuracy(db: D1Database, from?: string, to?: strin
     ratio: Math.round((r.actual_seconds / 60 / r.planned_minutes) * 100) / 100,
   }));
   const mean = tasks.length ? tasks.reduce((s, t) => s + t.ratio, 0) / tasks.length : null;
-  return { from: start, to: end, count: tasks.length, mean_ratio: mean === null ? null : Math.round(mean * 100) / 100, note: "ratio = actual / planned (the original plan, before any +30); above 1 means it took longer than planned", tasks };
+  const extended = tasks.filter((t) => t.extensions > 0);
+  const extra = extended.reduce((s, t) => s + t.actual_seconds / 60 - t.planned_minutes, 0);
+  return {
+    from: start, to: end, count: tasks.length, mean_ratio: mean === null ? null : Math.round(mean * 100) / 100,
+    extended_count: extended.length,
+    extended_share: tasks.length ? Math.round((extended.length / tasks.length) * 100) / 100 : null,
+    extended_avg_extra_minutes: extended.length ? Math.round((extra / extended.length) * 10) / 10 : null,
+    note: "ratio = actual / planned (the original plan, before any extension); above 1 means it took longer than planned. actual includes overtime worked after time's up. extensions = times the timebox was extended; extended_avg_extra_minutes = mean (actual - planned) minutes over extended tasks",
+    tasks,
+  };
 }
 
 export const getQueue = (db: D1Database) =>
@@ -194,7 +203,7 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
     inputSchema: { date, tz }, annotations: ro,
   }, (a) => safe(() => daySummary(db, a.date, a.tz)));
   s.registerTool("estimate_accuracy", {
-    description: "Planned vs actual for finished tasks in a range (default last 7 days) with mean actual/planned ratio. extended_minutes is how much the timebox grew past the plan.",
+    description: "Planned vs actual for finished tasks in a range (default last 7 days) with mean actual/planned ratio. extended_minutes is how much the timebox grew past the plan; extensions is how many times it was extended. extended_count, extended_share and extended_avg_extra_minutes summarize extended tasks.",
     inputSchema: { from: date.optional(), to: date.optional(), tz }, annotations: ro,
   }, (a) => safe(() => estimateAccuracy(db, a.from, a.to, a.tz)));
   s.registerTool("get_queue", {
@@ -202,7 +211,7 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
     inputSchema: {}, annotations: ro,
   }, () => safe(() => getQueue(db)));
   s.registerTool("run_sql", {
-    description: `Read-only SELECT against table tasks(id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC. planned_minutes is the original plan (null on old rows); estimated_minutes is the final timebox incl. extensions. backlog = 1 marks an unscheduled queued task that is not on the plan.`,
+    description: `Read-only SELECT against table tasks(id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog, extensions). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC. planned_minutes is the original plan (null on old rows); estimated_minutes is the final timebox incl. extensions. backlog = 1 marks an unscheduled queued task that is not on the plan. extensions counts how often the timebox was extended. actual_seconds includes overtime worked after time's up.`,
     inputSchema: { sql: z.string() }, annotations: ro,
   }, (a) => safe(() => runSql(db, a.sql)));
   const rules = "Only queued (unstarted) tasks can be changed; done, not done, stopped and running tasks never move.";

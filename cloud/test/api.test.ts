@@ -98,6 +98,20 @@ describe("sync", () => {
     expect((await get()).tasks.find((t: any) => t.id === "b1").backlog).toBe(0);
     for (const bad of [2, -1, true, "1", 0.5]) expect((await put([row({ backlog: bad })])).status).toBe(400);
   });
+  it("extensions round-trips, defaults to 0 for old clients, keeps the count on rows without it, and is validated", async () => {
+    await put([row({ id: "e1", extensions: 3 }), row({ id: "e2" }), row({ id: "e3", extensions: null })]);
+    const by = Object.fromEntries((await get()).tasks.map((t: any) => [t.id, t]));
+    expect([by.e1.extensions, by.e2.extensions, by.e3.extensions]).toEqual([3, 0, 0]);
+    await put([row({ id: "e1", title: "old client", updated_at: "2026-12-02T09:00:00.000Z" })]);
+    const kept = (await get()).tasks.find((t: any) => t.id === "e1");
+    expect([kept.title, kept.extensions]).toEqual(["old client", 3]);
+    await put([row({ id: "e1", extensions: 4, updated_at: "2026-12-03T09:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "e1").extensions).toBe(4);
+    await put([row({ id: "e1", extensions: 9, updated_at: "2026-12-01T10:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "e1").extensions).toBe(4);
+    for (const bad of [-1, 1001, 1.5, "2", true]) expect((await put([row({ extensions: bad })])).status).toBe(400);
+    expect((await put([row({ id: "e4", extensions: 0 }), row({ id: "e5", extensions: 1000 })])).status).toBe(200);
+  });
   it("400 on bad input", async () => {
     expect((await put([row({ status: "bogus" })])).status).toBe(400);
     expect((await put([row({ updated_at: "yesterday" })])).status).toBe(400);
