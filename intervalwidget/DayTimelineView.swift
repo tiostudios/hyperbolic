@@ -336,6 +336,7 @@ private struct BlockView: View {
     private var range: String { "\(clock(block.start))–\(clock(block.end))" }
     private var compact: Bool { height < 32 }
     private var tall: Bool { height >= 44 }
+    private var twoRow: Bool { height >= 40 }
     private var left: String { "\(max(Int(block.end.timeIntervalSince(now) / 60), 0))m left" }
     private var ink: Color {
         switch block.kind {
@@ -383,34 +384,62 @@ private struct BlockView: View {
                 MarqueeText(text: block.title, font: .system(size: 11, weight: .bold), active: hovering)
                 Text("· \(left)").font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize()
             }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
+        case .queued where twoRow:
+            VStack(alignment: .leading, spacing: 2) {
+                MarqueeText(text: block.title, font: .system(size: 11, weight: .semibold), active: hovering)
+                HStack(spacing: 6) {
+                    playButton
+                    stamp
+                    Spacer(minLength: 4)
+                    grip
+                }.frame(height: 22)
+            }.foregroundStyle(ink)
         case .queued:
             HStack(spacing: 6) {
                 MarqueeText(text: block.title, font: .system(size: 11, weight: .semibold), active: hovering)
                 Spacer(minLength: 4)
-                if canStart && (hovering || isNext) {
-                    Button(action: start) {
-                        Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14)
-                            .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
-                            .background(NotchTheme.accent, in: Capsule())
-                            .frame(width: 26, height: min(22, height)).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).highPriorityGesture(TapGesture().onEnded(start))
-                    .help("Start now").accessibilityLabel("Start \(block.title) now")
-                }
-                Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : compact ? "\(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
-                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
-                if !compact { Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45)) }
+                playButton
+                stamp
+                if !compact { grip }
             }.foregroundStyle(ink)
+        case .done where twoRow, .notDone where twoRow:
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
+                    MarqueeText(text: block.title, font: .system(size: 11), active: hovering)
+                }
+                Text("\(minutes)m").font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1)
+            }.foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
         default:
             HStack(spacing: 5) {
                 if block.kind == .done { Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)) }
                 MarqueeText(text: block.title, font: .system(size: 11), active: hovering)
                 Spacer(minLength: 4)
-                Text("\(Int((block.end.timeIntervalSince(block.start) / 60).rounded()))m")
+                Text("\(minutes)m")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }.foregroundStyle(ink)
         }
     }
+
+    @ViewBuilder private var playButton: some View {
+        if canStart && (hovering || isNext) {
+            Button(action: start) {
+                Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 18, height: 14)
+                    .foregroundStyle(Color(red: 0.02, green: 0.08, blue: 0.05))
+                    .background(NotchTheme.accent, in: Capsule())
+                    .frame(width: 26, height: min(22, height)).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).highPriorityGesture(TapGesture().onEnded(start))
+            .help("Start now").accessibilityLabel("Start \(block.title) now")
+        }
+    }
+
+    private var stamp: some View {
+        Text(resizing ? "\(gutter(block.start))–\(gutter(block.end)) · \(minutes)m" : compact ? "\(minutes)m" : "\(gutter(block.start)) · \(minutes)m")
+            .font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim).lineLimit(1).fixedSize()
+    }
+
+    private var grip: some View { Text("⠿").font(.system(size: 12)).foregroundStyle(Color(white: 0.45)) }
 }
 
 private struct MarqueeText: View {
