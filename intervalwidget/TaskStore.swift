@@ -65,6 +65,14 @@ nonisolated enum TaskStore {
             """, [comments, stamp(), taskId])
     }
 
+    static func unstartRun(taskId: String) throws {
+        let slot = (Date().timeIntervalSince1970 / 300).rounded(.up) * 300
+        try write("""
+            UPDATE tasks SET status='queued', started_at=NULL, finished_at=NULL, actual_seconds=0, backlog=0,
+              planned_start=?, updated_at=?, dirty=1 WHERE id=?
+            """, [isoMs(Date(timeIntervalSince1970: slot)), stamp(), taskId])
+    }
+
     static func isOpen(taskId: String) throws -> Bool {
         try !query("SELECT 1 FROM tasks WHERE id=? AND status IN ('running','paused') AND deleted_at IS NULL", [taskId]) { _ in 1 }.isEmpty
     }

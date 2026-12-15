@@ -294,6 +294,14 @@ final class IntervalTimerManager {
         refreshCompleted()
     }
 
+    func unstart() {
+        guard phase == .running || phase == .review, let id = activeTaskId else { return }
+        Voice.stop()
+        do { try TaskStore.unstartRun(taskId: id) } catch { print("Unstart failed: \(error)") }
+        finishReview()
+        refreshCompleted()
+    }
+
     private func clearRun() {
         startedAt = nil
         openEnded = false

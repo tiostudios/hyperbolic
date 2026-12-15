@@ -15,6 +15,7 @@ import SQLite3
         case "backlog": try await backlog()
         case "runs": try await runs()
         case "crossmac": try await crossMac()
+        case "unstart": try await unstart()
         case "live": live()
         default: try await roundTrip()
         }
@@ -711,6 +712,31 @@ import SQLite3
         try await TaskStore.updateEntry(taskId: empty, actualSeconds: 60, finished: false, comments: "late note")
         assert(field(empty, "comments") == "late note" && field(empty, "status") == "done", "late note fills an empty one")
         print("crossmac OK")
+    }
+
+    static func unstart() async throws {
+        TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UUID().uuidString)/intervals.sqlite")
+        _ = try TaskStore.fetchRunning()
+        let h = rawOpen(TaskStore.dbURL)
+        func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
+        let id = try await TaskStore.createEntry(task: "distracted", estimatedMinutes: 25)
+        try TaskStore.saveProgress(taskId: id, actualSeconds: 90)
+        sqlite3_exec(h, "UPDATE tasks SET dirty=0, backlog=1", nil, nil, nil)
+        assert(field(id, "status") == "running" && field(id, "started_at") != nil)
+
+        let before = Date()
+        try TaskStore.unstartRun(taskId: id)
+        assert(field(id, "status") == "queued", "back in the queue")
+        assert(field(id, "started_at") == nil && field(id, "finished_at") == nil, "no start left")
+        assert(field(id, "actual_seconds") == "0" && field(id, "backlog") == "0" && field(id, "dirty") == "1", "run erased and pushed")
+        assert(field(id, "estimated_minutes") == "25", "estimate kept")
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let slot = f.date(from: field(id, "planned_start")!)!.timeIntervalSince1970
+        assert(slot >= before.timeIntervalSince1970 - 0.001 && slot.truncatingRemainder(dividingBy: 300) == 0, "next 5-minute slot, not in the past")
+        let running = try TaskStore.fetchRunning()
+        let open = try TaskStore.isOpen(taskId: id)
+        assert(running.isEmpty && !open, "other Macs drop the run")
+        print("unstart OK")
     }
 
     static func roundTrip() async throws {
