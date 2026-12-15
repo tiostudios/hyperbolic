@@ -55,7 +55,6 @@ final class IntervalTimerManager {
 
     private var startedAt: Date? = nil
     private var endsAt: Date { (startedAt ?? Date()).addingTimeInterval(TimeInterval(estimatedTotalSeconds)) }
-    private var blockStart: Date? = nil
     private var checkInEvery = 600
     private var checkInsDone = 0
     private var noteTimer: Timer?
@@ -96,7 +95,6 @@ final class IntervalTimerManager {
             return
         }
         taskName = row.title
-        if activeTaskId != row.id || blockStart == nil { blockStart = started }
         activeTaskId = row.id
         startedAt = started
         estimatedTotalSeconds = row.estimatedMinutes * 60
@@ -113,23 +111,14 @@ final class IntervalTimerManager {
 
     var isRunning: Bool { phase == .running }
 
-    private var blockSeconds: Double { max((blockStart.map { endsAt.timeIntervalSince($0) } ?? 0), 1) }
+    var barLeft: Double { min(max(Double(totalSecondsRemaining) / Double(max(estimatedTotalSeconds, 1)), 0), 1) }
 
-    var barLeft: Double { min(max(Double(totalSecondsRemaining) / blockSeconds, 0), 1) }
+    var barMarks: [Double] { Self.barMarks(total: estimatedTotalSeconds, every: checkInEvery) }
 
-    var barMarks: [Double] {
-        guard let b = blockStart, checkInEvery > 0 else { return [] }
-        let end = endsAt, len = blockSeconds
-        var out: [Double] = [], k = 1
-        while out.count < 60 {
-            let t = end.addingTimeInterval(-TimeInterval(k * checkInEvery)); k += 1
-            if t <= b { break }
-            out.append(end.timeIntervalSince(t) / len)
-        }
-        return out
+    static func barMarks(total: Int, every: Int) -> [Double] {
+        guard total > 0, every > 0 else { return [] }
+        return stride(from: every, to: total, by: every).prefix(60).map { Double($0) / Double(total) }
     }
-
-    var blockSecondsTotal: Double { blockSeconds }
 
     var formattedBlock: String { Self.clock(estimatedTotalSeconds) }
 
@@ -192,7 +181,6 @@ final class IntervalTimerManager {
             return
         }
         syncRunning()
-        blockStart = Date()
     }
 
 
@@ -241,7 +229,6 @@ final class IntervalTimerManager {
         if let id = activeTaskId {
             do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Extend save failed: \(error)") }
         }
-        blockStart = Date()
         showRunning()
         pushPins()
     }
@@ -252,7 +239,6 @@ final class IntervalTimerManager {
         defer { if estimatedTotalSeconds > before { pushPins() } }
         estimatedTotalSeconds = max(minutes * 60, (elapsed() + 60 + 59) / 60 * 60)
         do { try TaskStore.extendRun(taskId: id, estimatedMinutes: estimatedTotalSeconds / 60) } catch { print("Resize save failed: \(error)") }
-        blockStart = Date()
         showRunning()
     }
 
@@ -268,7 +254,6 @@ final class IntervalTimerManager {
 
     private func clearRun() {
         startedAt = nil
-        blockStart = nil
         activeTaskId = nil
         taskName = ""
         phase = .idle
