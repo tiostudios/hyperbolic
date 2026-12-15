@@ -28,7 +28,7 @@ final class NotchController {
     @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var followID: UInt32?
     @ObservationIgnored private var dwell = ScreenDwell()
-    @ObservationIgnored private var lastMode: NotchMode = .open
+    @ObservationIgnored private var lastMode: NotchMode?
 
     init(timer: IntervalTimerManager, sync: SyncClient) {
         self.timer = timer
@@ -134,7 +134,7 @@ final class NotchController {
         } else {
             insideTicks = 0
             outsideTicks += 1
-            if timer.phase == .running && hoverOpen && outsideTicks >= 6 { hoverOpen = false }
+            if timer.phase == .running && hoverOpen && outsideTicks >= 6 && !(panel.isKeyWindow && panel.firstResponder is NSTextView) { hoverOpen = false }
         }
     }
 
