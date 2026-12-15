@@ -62,10 +62,22 @@ import Foundation
         assert(DayLayout.nearBottom(y: 168, bottoms: [160]) && DayLayout.nearBottom(y: 155, bottoms: [160]) && !DayLayout.nearBottom(y: 154, bottoms: [160]) && !DayLayout.nearBottom(y: 171, bottoms: [160]), "near-bottom reach")
         assert(DayLayout.resizedMinutes(60, dy: 20, pointsPerHour: 40) == 90, "scale: 20pt at 40pt/h = 30 min")
         assert(DayLayout.resizedMinutes(30, dy: 20, pointsPerHour: DayLayout.pointsPerHour) == 35, "20pt at the fixed scale = 5 min")
-        let pins = p.filter { $0.id == "p" }
-        assert(DayLayout.hitsPin(start: at(13, 15, 15), minutes: 30, except: "a", pins: pins), "overlaps the pin")
-        assert(!DayLayout.hitsPin(start: at(13, 16), minutes: 30, except: "a", pins: pins), "right after the pin is free")
-        assert(!DayLayout.hitsPin(start: at(13, 15, 30), minutes: 30, except: "p", pins: pins), "a pin never hits itself")
+        let day: [(id: String, title: String, minutes: Int, at: Date?)] =
+            [("a", "a", 30, at(13, 15)), ("b", "b", 30, at(13, 15, 30)), ("x", "x", 30, at(13, 17)), ("c", "c", 30, at(13, 18)), ("u", "u", 15, nil)]
+        let onTop = DayLayout.dropped(day, moving: "x", to: at(13, 15), from: at(13, 14, 5))
+        assert(onTop == ["x": at(13, 15), "a": at(13, 15, 30), "b": at(13, 16)], "drop on a queued block takes its slot and pushes it and the next one; c has room: \(onTop)")
+        let midway = DayLayout.dropped(day, moving: "x", to: at(13, 15, 15), from: at(13, 14, 5))
+        assert(midway == ["x": at(13, 15, 15), "a": at(13, 15, 45), "b": at(13, 16, 15)], "a block the drop overlaps from above is pushed after it: \(midway)")
+        assert(DayLayout.dropped(day, moving: "a", to: at(13, 16), from: at(13, 14, 5)) == ["a": at(13, 16)], "moving later leaves the old place empty and pulls nothing")
+        assert(DayLayout.dropped(day, moving: "b", to: at(13, 14, 30), from: at(13, 14, 5)) == ["b": at(13, 14, 30)], "moving up into a gap pulls nothing")
+        assert(DayLayout.dropped(day, moving: "a", to: at(13, 15), from: at(13, 14, 5)).isEmpty, "dropping in place writes nothing")
+        assert(DayLayout.dropped(day, moving: "u", to: at(13, 16), from: at(13, 14, 5)) == ["u": at(13, 16)], "an unpinned block gets pinned where it lands")
+        let afterRun = DayLayout.anchor(now: at(13, 14, 5), runEnd: at(13, 15), finishedEnds: [])
+        let ontoRun = DayLayout.dropStart(at(13, 14, 30), minutes: 30, earliest: DayLayout.snap(afterRun, up: true), windowEnd: at(14, 8))
+        assert(ontoRun == at(13, 15), "a drop onto the running block lands right after it")
+        assert(DayLayout.dropped(day, moving: "x", to: ontoRun, from: afterRun) == ["x": at(13, 15), "a": at(13, 15, 30), "b": at(13, 16)], "and still pushes the queue")
+        let nowOnly = DayLayout.anchor(now: at(13, 14, 2), runEnd: nil, finishedEnds: [at(13, 13, 50)])
+        assert(DayLayout.dropStart(at(13, 12), minutes: 30, earliest: DayLayout.snap(nowOnly, up: true), windowEnd: at(14, 8)) == at(13, 14, 5), "a drop into the past lands at the earliest slot")
 
         func pb(_ id: String, _ s: Date, _ m: Int, _ pin: Bool = true) -> (id: String, start: Date, minutes: Int, pinned: Bool) { (id, s, m, pin) }
         let run = pb("r", at(13, 14), 60, false)

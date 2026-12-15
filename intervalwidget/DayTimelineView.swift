@@ -27,8 +27,10 @@ private struct DayPlan: View {
     let timerManager: IntervalTimerManager
     let now: Date
     private static let left = 50.0
+    private static let settle = Animation.spring(duration: 0.28, bounce: 0.15)
     @State private var moving: (id: String, start: Date)?
     @State private var dragPointer: (id: String, grab: Double, y: Double)?
+    @State private var dragCancelled = false
     @State private var edge = 0.0
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var visible = CGRect.zero
@@ -44,7 +46,7 @@ private struct DayPlan: View {
 
     private var anchor: Date { timerManager.anchor(now: now) }
 
-    private func blocks(moving: (id: String, start: Date)?) -> [DayBlock] {
+    private func blocks(moves: [String: Date]) -> [DayBlock] {
         let t = timerManager
         var out: [DayBlock] = t.completedToday.compactMap { e in
             guard e.id != t.activeTaskId, e.actualSeconds > 0, let s = e.startedAt else { return nil }
@@ -56,18 +58,37 @@ private struct DayPlan: View {
             out.append(DayBlock(id: id, title: t.taskName, start: r.start, end: end, kind: .running))
         }
         let q = t.queue.map { q in
-            (q.id.uuidString, q.name, q.id.uuidString == resizing?.id ? resizing?.minutes ?? q.minutes : q.minutes, q.id.uuidString == moving?.id ? moving?.start : q.plannedStart)
+            (q.id.uuidString, q.name, q.id.uuidString == resizing?.id ? resizing?.minutes ?? q.minutes : q.minutes, moves[q.id.uuidString] ?? q.plannedStart)
         }
         return out + DayLayout.planned(q, from: anchor)
     }
 
     private func queued(_ id: String) -> QueueTask? { timerManager.queue.first { $0.id.uuidString == id } }
 
-    private func dropAllowed(_ m: (id: String, start: Date)) -> Bool {
-        guard let q = queued(m.id) else { return false }
-        let pinned = Set(timerManager.queue.filter { $0.plannedStart != nil }.map(\.id.uuidString))
-        return !DayLayout.hitsPin(start: m.start, minutes: q.minutes, except: m.id,
-                                  pins: blocks(moving: nil).filter { pinned.contains($0.id) })
+    private func dropMoves(_ m: (id: String, start: Date)?) -> [String: Date] {
+        guard let m else { return [:] }
+        return DayLayout.dropped(timerManager.queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }, moving: m.id, to: m.start, from: anchor)
+    }
+
+    private func endDrag(commit: Bool) {
+        let moves = commit ? dropMoves(moving) : [:]
+        withAnimation(Self.settle) {
+            for (id, start) in moves { if let q = queued(id) { timerManager.plan(q.id, at: start) } }
+            moving = nil; dragPointer = nil
+        }
+        edge = 0
+    }
+
+    private func cancelOnEscape() async {
+        guard dragPointer != nil else { return }
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard e.keyCode == 53 else { return e }
+            dragCancelled = true
+            endDrag(commit: false)
+            return nil
+        }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)) }
+        if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
     private func saveDraft(at d: Date) {
@@ -122,7 +143,7 @@ private struct DayPlan: View {
     private func scrollToNow(_ lay: DayLayout.Result) { scroll.scrollTo(y: max(lay.y(now) - 40, 0)) }
 
     var body: some View {
-        let all = blocks(moving: moving)
+        let all = blocks(moves: dropMoves(moving))
         let hasPlan = all.contains { $0.kind == .running || $0.kind == .queued }
         let lay = DayLayout.layout(now: now, blocks: all)
         let earliest = DayLayout.snap(anchor, up: true)
@@ -171,9 +192,17 @@ private struct DayPlan: View {
                         Rectangle().fill(NotchTheme.accent).frame(width: geo.size.width - 40, height: 2).offset(x: 40, y: lay.y(now) - 1)
                     }
                     .allowsHitTesting(false)
+                    if let b = all.first(where: { $0.id == moving?.id }), let target = lay.span(b) {
+                        RoundedRectangle(cornerRadius: 6).stroke(NotchTheme.accent.opacity(0.7), lineWidth: 1.5)
+                            .frame(width: w, height: max(target.bottom - target.top - 1, 3))
+                            .offset(x: Self.left, y: target.top)
+                            .animation(.spring(duration: 0.18), value: target.top)
+                            .allowsHitTesting(false)
+                    }
                     ForEach(all.filter { lay.span($0) != nil }) { b in
                         let (y0, y1) = lay.span(b)!
                         let isMoving = moving?.id == b.id
+                        let top = isMoving ? dragPointer.map { $0.y - $0.grab } ?? y0 : y0
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
                         BlockView(block: b, now: now, height: max(y1 - y0 - 1, 3), width: bw - (lane.count > 1 ? 2 : 0),
@@ -184,19 +213,19 @@ private struct DayPlan: View {
                         } edit: {
                             edit(b)
                         }
-                        .opacity(isMoving && moving.map(dropAllowed) == false ? 0.45 : 1)
+                        .opacity(isMoving ? 0.85 : 1)
                         .zIndex(isMoving ? 1 : 0)
-                        .offset(x: Self.left + bw * Double(lane.lane), y: y0)
+                        .offset(x: Self.left + bw * Double(lane.lane), y: top)
+                        .animation(isMoving ? nil : Self.settle, value: top)
                         .simultaneousGesture(TapGesture().onEnded { if editing != b.id { closeEditor() } })
                         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("day"))
                             .onChanged { v in
-                                guard b.kind == .queued, queued(b.id)?.taskId != nil else { return }
+                                guard !dragCancelled, b.kind == .queued, queued(b.id)?.taskId != nil else { return }
                                 if dragPointer == nil { dragPointer = (b.id, v.startLocation.y - y0, v.location.y) }
                                 drag(to: v.location.y, lay: lay, earliest: earliest)
                             }
                             .onEnded { _ in
-                                if let m = moving, dropAllowed(m), let q = queued(m.id) { timerManager.plan(q.id, at: m.start) }
-                                moving = nil; dragPointer = nil; edge = 0
+                                if dragCancelled { dragCancelled = false } else { endDrag(commit: true) }
                             })
                     }
                     ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && lay.span($0) != nil }) { b in
@@ -228,6 +257,7 @@ private struct DayPlan: View {
             .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, r in visible = r }
             .onAppear { scrollToNow(lay) }
             .task(id: edge) { await autoScroll(lay: lay, earliest: earliest) }
+            .task(id: dragPointer?.id) { await cancelOnEscape() }
             .onChange(of: open) { _, o in if o { scrollToNow(lay) } else { closeEditor() } }
         }
     }

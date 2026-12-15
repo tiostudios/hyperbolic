@@ -134,9 +134,15 @@ enum DayLayout {
     static func handleTop(bottom: Double) -> Double { bottom - handleHeight / 2 }
     static func nearBottom(y: Double, bottoms: [Double]) -> Bool { bottoms.contains { y >= $0 - handleHeight / 2 && y <= $0 + handleReach } }
 
-    static func hitsPin(start: Date, minutes: Int, except id: String, pins: [DayBlock]) -> Bool {
-        let end = start.addingTimeInterval(TimeInterval(minutes * 60))
-        return pins.contains { $0.id != id && $0.start < end && $0.end > start }
+    static func dropped(_ queue: [(id: String, title: String, minutes: Int, at: Date?)], moving id: String, to start: Date, from: Date) -> [String: Date] {
+        guard let minutes = queue.first(where: { $0.id == id })?.minutes else { return [:] }
+        let stored = Dictionary(queue.map { ($0.id, $0.at) }, uniquingKeysWith: { a, _ in a })
+        let mins = Dictionary(queue.map { ($0.id, $0.minutes) }, uniquingKeysWith: { a, _ in a })
+        let affected = planned(queue.filter { $0.id != id }, from: from).filter { (stored[$0.id] ?? nil) != nil && $0.end > start }
+        let pushed = pushedPins([(id, start, minutes, false)] + affected.map { ($0.id, $0.start, mins[$0.id] ?? 0, true) })
+        var out = [id: start]
+        for b in affected { out[b.id] = pushed[b.id] ?? b.start }
+        return out.filter { $0.value != (stored[$0.key] ?? nil) }
     }
 
     static func window(now: Date, cal: Calendar = .current) -> (Date, Date) {
