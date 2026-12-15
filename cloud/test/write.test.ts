@@ -42,7 +42,7 @@ describe("write tools", () => {
     const { now } = await pull();
     const { isError, data } = await call("add_task", { title: "  write intro  " });
     expect(isError).toBe(false);
-    expect(data).toMatchObject({ title: "write intro", status: "queued", planned_minutes: 60, estimated_minutes: 60, actual_seconds: 0, planned_start: null });
+    expect(data).toMatchObject({ title: "write intro", status: "queued", planned_minutes: 20, estimated_minutes: 20, actual_seconds: 0, planned_start: null });
     const synced = (await pull(now)).tasks;
     expect(synced.map((t: any) => t.id)).toEqual([data.id]);
     expect(synced[0]).toMatchObject({ check_in_minutes: null, deleted_at: null });

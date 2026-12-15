@@ -33,7 +33,8 @@ final class IntervalTimerManager {
         case review
     }
 
-    static let durations = [30, 60, 90, 120]
+    static let durations = [20, 30, 60, 90, 120]
+    static let defaultTaskMinutes = 20
         static let extendMinutes = 30
     static let defaultCheckIn = 10
 
@@ -369,7 +370,7 @@ final class IntervalTimerManager {
         guard !name.isEmpty else { return }
         Task {
             do {
-                _ = try await TaskStore.createEntry(task: name, estimatedMinutes: 60, backlog: true)
+                _ = try await TaskStore.createEntry(task: name, estimatedMinutes: Self.defaultTaskMinutes, backlog: true)
                 refreshCompleted()
             } catch {
                 print("Backlog add failed: \(error)")

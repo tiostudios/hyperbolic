@@ -15,7 +15,7 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - Nothing. Session closed 2026-12-13 at 738eafa (main = origin/main = installed /Applications/Hyperbolic.app).
 
 ## Next up (not started)
-- Jeff QA pass of the notch UI: day timeline (drag, resize bottom border, double-click edit, click-to-add 60 min, ▶︎ start), push-down cascade, plain bar + carved marks counted from the end, sounds settings, sync on a second laptop.
+- Jeff QA pass of the notch UI: day timeline (drag, resize bottom border, double-click edit, click-to-add 20 min, ▶︎ start), push-down cascade, plain bar + carved marks counted from the end, sounds settings, sync on a second laptop.
 - Known gaps: bar not full after relaunch/adopted run; manager-level restore untested in UI; old builds clear planned_start when editing a pinned task (keep all laptops on the latest build).
 
 ## Decisions

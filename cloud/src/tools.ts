@@ -213,7 +213,7 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
   const start = z.string().describe('ISO8601 with offset (e.g. "2026-12-13T15:30:00+01:00") or "HH:mm" for today in tz');
   s.registerTool("add_task", {
     description: `Add an unstarted task to the plan. Without planned_start it flows into the first free gap of the queue; with it, it is pinned to that time. With backlog: true it goes to the backlog instead (not on the plan, no planned_start) until plan_task or move_task. ${placing} Returns the new row.`,
-    inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(60).describe("planned length, 5-480, default 60"), planned_start: start.optional(), backlog: z.boolean().default(false).describe("park it in the backlog, default false"), tz },
+    inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(20).describe("planned length, 5-480, default 20"), planned_start: start.optional(), backlog: z.boolean().default(false).describe("park it in the backlog, default false"), tz },
   }, (a) => safe(() => wrote(() => addTask(db, a))));
   s.registerTool("move_task", {
     description: `Pin a queued task to a new start time; a backlog task moves onto the plan. ${rules} ${placing}`,

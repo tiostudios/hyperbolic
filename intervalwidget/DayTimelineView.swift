@@ -49,7 +49,7 @@ private struct DayPlan: View {
     @State private var draftNote = ""
     @State private var draft: Date?
     @State private var draftTitle = ""
-    @State private var draftMinutes = 60
+    @State private var draftMinutes = IntervalTimerManager.defaultTaskMinutes
     @FocusState private var draftFocused: Bool
     @Environment(\.notchExpanded) private var open
 
@@ -182,7 +182,7 @@ private struct DayPlan: View {
                             if DayLayout.nearBottom(y: p.y, bottoms: bottoms) { return }
                             let d = lay.date(p.y)
                             guard d >= now else { return }
-                            draftTitle = ""; draftMinutes = 60; editing = nil; draft = DayLayout.dropStart(d, minutes: 60, earliest: earliest, windowEnd: lay.windowEnd); draftFocused = true
+                            draftTitle = ""; draftMinutes = IntervalTimerManager.defaultTaskMinutes; editing = nil; draft = DayLayout.dropStart(d, minutes: IntervalTimerManager.defaultTaskMinutes, earliest: earliest, windowEnd: lay.windowEnd); draftFocused = true
                         }
                     Group {
                         ForEach(lay.parts(), id: \.top) { s in
