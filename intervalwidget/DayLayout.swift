@@ -20,6 +20,23 @@ enum DayLayout {
 
     struct Segment: Equatable { let start: Date; let end: Date; let collapsed: Bool }
     struct Label: Equatable { let time: Date; let y: Double }
+    struct DayPart: Equatable {
+        enum Kind { case meal, work, evening }
+        let name: String
+        let kind: Kind
+        let startHour: Int
+        let endHour: Int
+    }
+    struct PartSpan: Equatable { let part: DayPart; let top: Double; let bottom: Double }
+
+    static let dayParts = [
+        DayPart(name: "☕ Breakfast", kind: .meal, startHour: 8, endHour: 9),
+        DayPart(name: "Morning", kind: .work, startHour: 9, endHour: 12),
+        DayPart(name: "🍝 Lunch", kind: .meal, startHour: 12, endHour: 14),
+        DayPart(name: "Afternoon", kind: .work, startHour: 14, endHour: 18),
+        DayPart(name: "🍽 Dinner", kind: .meal, startHour: 18, endHour: 20),
+        DayPart(name: "Evening", kind: .evening, startHour: 20, endHour: 24),
+    ]
 
     struct Result {
         let windowStart: Date
@@ -46,6 +63,22 @@ enum DayLayout {
                 top += h
             }
             return windowEnd
+        }
+
+        func parts(cal: Calendar = .current) -> [PartSpan] {
+            var out: [PartSpan] = []
+            var day = cal.startOfDay(for: windowStart)
+            while day < windowEnd {
+                for p in DayLayout.dayParts {
+                    let ps = cal.date(byAdding: .hour, value: p.startHour, to: day)!
+                    let pe = cal.date(byAdding: .hour, value: p.endHour, to: day)!
+                    for s in segments where !s.collapsed && max(ps, s.start) < min(pe, s.end) {
+                        out.append(PartSpan(part: p, top: y(max(ps, s.start)), bottom: y(min(pe, s.end))))
+                    }
+                }
+                day = cal.date(byAdding: .day, value: 1, to: day)!
+            }
+            return out
         }
 
         func span(_ b: DayBlock) -> (top: Double, bottom: Double)? {

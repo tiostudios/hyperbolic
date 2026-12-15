@@ -23,6 +23,14 @@ private func band(_ d: Date) -> String {
     return c.minute == 0 ? String(format: "%02d", c.hour ?? 0) : String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
 
+private func partTint(_ k: DayLayout.DayPart.Kind) -> Color {
+    switch k {
+    case .meal: NotchTheme.warn.opacity(0.45)
+    case .work: NotchTheme.accent.opacity(0.35)
+    case .evening: Color(red: 0.45, green: 0.62, blue: 1).opacity(0.35)
+    }
+}
+
 private struct DayPlan: View {
     let timerManager: IntervalTimerManager
     let now: Date
@@ -174,6 +182,17 @@ private struct DayPlan: View {
                             draftTitle = ""; draftMinutes = 60; editing = nil; draft = DayLayout.dropStart(d, minutes: 60, earliest: earliest, windowEnd: lay.windowEnd); draftFocused = true
                         }
                     Group {
+                        ForEach(lay.parts(), id: \.top) { s in
+                            let lo = visible.height > 0 ? max(s.top, visible.minY) : s.top
+                            let hi = visible.height > 0 ? min(s.bottom, visible.maxY) : s.bottom
+                            RoundedRectangle(cornerRadius: 1.5).fill(partTint(s.part.kind))
+                                .frame(width: 3, height: max(s.bottom - s.top - 2, 1)).offset(y: s.top + 1)
+                            if hi - lo > 24 {
+                                Text(s.part.name).font(.system(size: 8)).foregroundStyle(NotchTheme.dim.opacity(0.7)).lineLimit(1)
+                                    .frame(width: hi - lo - 8, height: 10).rotationEffect(.degrees(-90))
+                                    .position(x: 6.5, y: (lo + hi) / 2)
+                            }
+                        }
                         ForEach(lay.labels, id: \.time) { l in
                             Text(gutter(l.time)).font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim)
                                 .frame(width: 40, alignment: .trailing).offset(y: l.y - 6)
