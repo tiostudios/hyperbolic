@@ -91,10 +91,10 @@ struct TabBar: View {
 
 
 extension View {
-    func field() -> some View {
+    func field(height: CGFloat = 38) -> some View {
         self.textFieldStyle(.plain)
             .font(.system(size: 14))
-            .padding(.horizontal, 12).frame(height: 38)
+            .padding(.horizontal, 12).frame(height: height)
             .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.2), lineWidth: 1))
     }
@@ -323,14 +323,14 @@ struct TodayView: View {
                 Tile(value: "\(t.notDoneCount)", label: "Not done", color: .white)
             }
             caption("Backlog").padding(.top, 6)
-            TextField("Add to backlog", text: $backlogDraft).field()
+            TextField("Add to backlog", text: $backlogDraft).field(height: 46)
                 .onSubmit { t.addToBacklog(name: backlogDraft); backlogDraft = "" }
             AddedNote(timerManager: t)
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(spacing: 8) {
                     ForEach(t.backlog) { item in
                         HStack(spacing: 8) {
-                            Text(item.title).font(.system(size: 13)).lineLimit(1)
+                            Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                             Spacer(minLength: 0)
                             Button("→ plan") { t.planBacklog(item) }
                                 .buttonStyle(.borderless).font(.system(size: 12, weight: .semibold)).foregroundStyle(NotchTheme.accent)
@@ -338,8 +338,8 @@ struct TodayView: View {
                             Button { t.removeFromBacklog(item) } label: { Image(systemName: "trash").font(.system(size: 11)) }
                                 .buttonStyle(.borderless).foregroundStyle(NotchTheme.dim).help("Delete")
                         }
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal, 14).frame(height: 46)
+                        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
             }
