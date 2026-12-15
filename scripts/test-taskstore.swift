@@ -12,6 +12,7 @@ import SQLite3
         case "migrate6": try await migrate6()
         case "backlog": try await backlog()
         case "runs": try await runs()
+        case "crossmac": try await crossMac()
         case "live": live()
         default: try await roundTrip()
         }
@@ -468,6 +469,74 @@ import SQLite3
         assert(field("P1", "dirty") == "1" && field("P2", "dirty") == "1", "moved pins sync")
         assert(field("F", "dirty") == "0" && field("F", "updated_at") == "2026-01-01T00:00:00.000Z" && field("F", "planned_start") == nil, "finished row untouched")
         print("runs OK")
+    }
+
+    static func crossMac() async throws {
+        TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("cm-\(UUID().uuidString)/intervals.sqlite")
+        _ = try TaskStore.fetchRunning()
+        let h = rawOpen(TaskStore.dbURL)
+        func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
+        func settle() async throws { try await Task.sleep(nanoseconds: 50_000_000) }
+        var stamp = 0
+        func finishedOnA(_ id: String, comments: String) throws {
+            stamp += 1
+            let r = SyncRow(id: id, title: field(id, "title")!, estimated_minutes: 30, actual_seconds: 1500, status: "done", comments: comments,
+                            created_at: field(id, "created_at")!, started_at: field(id, "started_at"), finished_at: "2099-01-01T00:00:00Z",
+                            updated_at: "2099-01-0\(stamp)T00:00:00.000Z", planned_minutes: 30)
+            try TaskStore.upsertRemote([r])
+            sqlite3_exec(h, "UPDATE tasks SET dirty=0", nil, nil, nil)
+        }
+        func untouched(_ id: String, comments: String) -> Bool {
+            field(id, "status") == "done" && field(id, "comments") == comments && field(id, "actual_seconds") == "1500"
+                && field(id, "updated_at") == "2099-01-0\(stamp)T00:00:00.000Z" && field(id, "dirty") == "0"
+        }
+
+        let m = IntervalTimerManager()
+        try await settle()
+        m.startQueued(QueueTask(name: "running on both", minutes: 30))
+        let a = m.activeTaskId!
+        try finishedOnA(a, comments: "noteA")
+        m.syncRunning()
+        assert(m.phase == .idle && m.activeTaskId == nil && m.taskName == "", "remote finish ends the local run")
+        assert(untouched(a, comments: "noteA"), "closing locally writes nothing")
+
+        m.startQueued(QueueTask(name: "reviewing on B", minutes: 30))
+        let b = m.activeTaskId!
+        m.finishEarly()
+        m.reviewComment = "half typed"
+        try finishedOnA(b, comments: "noteA")
+        m.syncRunning()
+        assert(m.phase == .idle && m.activeTaskId == nil && m.reviewComment == "", "remote finish closes the open review")
+        assert(untouched(b, comments: "noteA"), "closing the review writes nothing")
+
+        m.startQueued(QueueTask(name: "stale save", minutes: 30))
+        let c = m.activeTaskId!
+        m.finishEarly()
+        try finishedOnA(c, comments: "noteA")
+        m.reviewComment = ""
+        m.submitReview()
+        try await settle()
+        assert(m.phase == .idle, "stale save closes the review")
+        assert(untouched(c, comments: "noteA"), "a late empty save changes nothing: \(field(c, "comments")!) \(field(c, "updated_at")!)")
+
+        m.startQueued(QueueTask(name: "two notes", minutes: 30))
+        let d = m.activeTaskId!
+        m.finishEarly()
+        try finishedOnA(d, comments: "noteA")
+        m.reviewComment = "noteB"
+        m.submitReview()
+        try await settle()
+        assert(m.phase == .idle && field(d, "comments") == "noteA\n---\nnoteB", "both notes kept: \(field(d, "comments")!)")
+        assert(field(d, "status") == "done" && field(d, "actual_seconds") == "1500" && field(d, "dirty") == "1", "only the note changes")
+        assert(field(d, "updated_at")! > "2099-01-0\(stamp)T00:00:00.000Z", "merged note wins last-write-wins: \(field(d, "updated_at")!)")
+        try await TaskStore.updateEntry(taskId: d, actualSeconds: 60, finished: false, comments: "noteB")
+        assert(field(d, "comments") == "noteA\n---\nnoteB", "same note is not appended twice")
+
+        let empty = try await TaskStore.createEntry(task: "finished blank", estimatedMinutes: 30)
+        try finishedOnA(empty, comments: "")
+        try await TaskStore.updateEntry(taskId: empty, actualSeconds: 60, finished: false, comments: "late note")
+        assert(field(empty, "comments") == "late note" && field(empty, "status") == "done", "late note fills an empty one")
+        print("crossmac OK")
     }
 
     static func roundTrip() async throws {

@@ -14,6 +14,7 @@ struct intervalwidgetApp: App {
         _timerManager = State(initialValue: timer)
         let sync = SyncClient()
         sync.onPulled = { [weak timer] in timer?.syncRunning(); timer?.refreshCompleted() }
+        timer.pullBeforeSave = { [weak sync] in await sync?.syncNow() }
         sync.start()
         _notch = State(initialValue: NotchController(timer: timer, sync: sync))
         _sync = State(initialValue: sync)

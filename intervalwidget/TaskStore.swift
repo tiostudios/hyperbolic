@@ -55,8 +55,18 @@ nonisolated enum TaskStore {
     }
 
     static func updateEntry(taskId: String, actualSeconds: Int, finished: Bool, comments: String) async throws {
-        try write("UPDATE tasks SET actual_seconds=?, status=?, comments=?, finished_at=?, updated_at=?, dirty=1 WHERE id=?",
+        let applied = try write("UPDATE tasks SET actual_seconds=?, status=?, comments=?, finished_at=?, updated_at=?, dirty=1 WHERE id=? AND status IN ('running','paused') AND deleted_at IS NULL",
                  [actualSeconds, finished ? "done" : "not_done", comments, iso(Date()), stamp(), taskId])
+        guard applied == 0, !comments.isEmpty else { return }
+        try write("""
+            UPDATE tasks SET comments = CASE WHEN comments='' THEN ?1 ELSE comments || char(10) || '---' || char(10) || ?1 END,
+              updated_at=MAX(?2, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds')), dirty=1
+            WHERE id=?3 AND status IN ('done','not_done') AND deleted_at IS NULL AND instr(comments, ?1) = 0
+            """, [comments, stamp(), taskId])
+    }
+
+    static func isOpen(taskId: String) throws -> Bool {
+        try !query("SELECT 1 FROM tasks WHERE id=? AND status IN ('running','paused') AND deleted_at IS NULL", [taskId]) { _ in 1 }.isEmpty
     }
 
     static func startRun(id: String?, title: String, estimatedMinutes: Int, startedAt: Date, checkInMinutes: Int) throws -> String {
@@ -148,7 +158,7 @@ nonisolated enum TaskStore {
 
     static func upsertRemote(_ rows: [SyncRow]) throws {
         for r in rows {
-            try? run("""
+            _ = try? run("""
                 INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes,
                   actual_seconds=excluded.actual_seconds, status=excluded.status, comments=excluded.comments,
@@ -163,7 +173,8 @@ nonisolated enum TaskStore {
     }
 
 
-    private static func write(_ sql: String, _ args: [Any?]) throws { try run(sql, args); onWrite?() }
+    @discardableResult
+    private static func write(_ sql: String, _ args: [Any?]) throws -> Int32 { let changed = try run(sql, args); onWrite?(); return changed }
     private static func stamp() -> String { isoMs(Date()) }
     private static func isoMs(_ d: Date) -> String {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -253,10 +264,12 @@ nonisolated enum TaskStore {
         return s
     }
 
-    private static func run(_ sql: String, _ args: [Any?]) throws {
+    @discardableResult
+    private static func run(_ sql: String, _ args: [Any?]) throws -> Int32 {
         lock.lock(); defer { lock.unlock() }
         let s = try prepare(sql, args); defer { sqlite3_finalize(s) }
         guard sqlite3_step(s) == SQLITE_DONE else { throw err() }
+        return sqlite3_changes(db)
     }
 
     private static func query<T>(_ sql: String, _ args: [Any?], _ row: (OpaquePointer) -> T) throws -> [T] {

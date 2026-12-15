@@ -71,6 +71,7 @@ final class IntervalTimerManager {
     private var floatTimer: Timer?
 
     private var restored = false
+    var pullBeforeSave: (() async -> Void)?
 
     init() {
         Task { syncRunning(); restored = true; refreshCompleted() }
@@ -88,9 +89,10 @@ final class IntervalTimerManager {
         if let newest = rows.first, rows.count > 1 {
             do { try TaskStore.pauseRunning(except: newest.id) } catch { print("Pause extra runs failed: \(error)") }
         }
+        if phase == .review, let id = activeTaskId, (try? TaskStore.isOpen(taskId: id)) == false { dropRun() }
         guard phase != .review else { return }
         guard let row = rows.first, let started = row.startedAt else {
-            if phase == .running { stopTicking(); clearRun() }
+            if phase == .running { dropRun() }
             return
         }
         taskName = row.title
@@ -284,6 +286,7 @@ final class IntervalTimerManager {
 
         Task {
             do {
+                await pullBeforeSave?()
                 if let pageId {
                     try await TaskStore.updateEntry(taskId: pageId, actualSeconds: secs, finished: finished, comments: comments)
                 }
@@ -301,6 +304,12 @@ final class IntervalTimerManager {
                 }
             }
         }
+    }
+
+    private func dropRun() {
+        stopTicking()
+        Voice.stop()
+        finishReview()
     }
 
     private func finishReview() {
@@ -480,9 +489,11 @@ enum Voice {
         return choices.first
     }
 
+    static func stop() { pending?.cancel(); synth.stopSpeaking(at: .immediate) }
+
     static func say(_ text: String, after delay: TimeInterval = 0, force: Bool = false) {
         guard force || enabled else { return }
-        pending?.cancel(); synth.stopSpeaking(at: .immediate)
+        stop()
         let w = DispatchWorkItem {
             let u = AVSpeechUtterance(string: text)
             u.voice = current
