@@ -26,6 +26,7 @@ enum DayLayout {
         let pointsPerHour: Double
         let height: Double
         let labels: [Label]
+        var halfHours: [Label] = []
 
         func y(_ d: Date) -> Double {
             var top = 0.0
@@ -196,7 +197,16 @@ enum DayLayout {
         }
         var kept: [Label] = []
         for l in labels where kept.last.map({ l.y - $0.y >= 13 }) ?? true { kept.append(l) }
-        r = Result(windowStart: ws, windowEnd: we, segments: segs, pointsPerHour: pph, height: r.height, labels: kept)
+        var halves: [Label] = []
+        for s in segs where !s.collapsed {
+            var t = cal.nextDate(after: s.start.addingTimeInterval(-1), matching: DateComponents(minute: 30, second: 0), matchingPolicy: .nextTime) ?? s.end
+            while t < s.end {
+                let y = r.y(t)
+                if kept.allSatisfy({ abs($0.y - y) >= 13 }) { halves.append(Label(time: t, y: y)) }
+                t = t.addingTimeInterval(3600)
+            }
+        }
+        r = Result(windowStart: ws, windowEnd: we, segments: segs, pointsPerHour: pph, height: r.height, labels: kept, halfHours: halves)
         return r
     }
 }

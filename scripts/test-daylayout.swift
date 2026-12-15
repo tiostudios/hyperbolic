@@ -13,6 +13,8 @@ import Foundation
         assert(abs(a.pointsPerHour - 464.0 / 12) < 1e-9 && abs(a.height - 480) < 1e-9, "fits 480pt")
         assert(DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 2000, cal: cal).pointsPerHour == 60, "capped at 60/h")
         assert(abs(a.y(at(13, 18)) - 232) < 1e-9 && abs(a.y(at(14, 0)) - 464) < 1e-9 && abs(a.y(at(14, 8)) - 480) < 1e-9, "y maps linearly")
+        assert(a.halfHours.first?.time == at(13, 12, 30) && a.halfHours.last?.time == at(13, 23, 30) && a.halfHours.count == 12, "half-hours in the awake segment only")
+        assert(DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 200, cal: cal).halfHours.isEmpty, "no half-hours when they would crowd the hour labels")
         assert(abs(a.date(232).timeIntervalSince(at(13, 18))) < 1e-3 && a.date(0) == at(13, 12) && a.date(9999) == at(14, 8), "date inverts y")
 
         let late = DayLayout.layout(now: at(13, 22), blocks: [DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued)], availableHeight: 430, cal: cal)

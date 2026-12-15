@@ -131,7 +131,14 @@ private struct DayPlan: View {
                         ForEach(lay.labels, id: \.time) { l in
                             Text(gutter(l.time)).font(.system(size: 10).monospacedDigit()).foregroundStyle(NotchTheme.dim)
                                 .frame(width: 40, alignment: .trailing).offset(y: l.y - 6)
-                            Rectangle().fill(Color.white.opacity(0.07)).frame(width: w, height: 1).offset(x: Self.left, y: l.y)
+                            Rectangle().fill(Color.white.opacity(0.14)).frame(width: w, height: 1).offset(x: Self.left, y: l.y)
+                        }
+                        ForEach(lay.halfHours, id: \.time) { l in
+                            Text(":30").font(.system(size: 9).monospacedDigit()).foregroundStyle(NotchTheme.dim.opacity(0.75))
+                                .frame(width: 40, alignment: .trailing).offset(y: l.y - 5)
+                            Path { $0.move(to: .zero); $0.addLine(to: CGPoint(x: w, y: 0)) }
+                                .stroke(Color.white.opacity(0.09), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                .frame(width: w, height: 1).offset(x: Self.left, y: l.y)
                         }
                         ForEach(lay.segments.filter(\.collapsed), id: \.start) { s in
                             HStack(spacing: 5) {
