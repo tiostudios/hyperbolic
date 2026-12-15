@@ -42,6 +42,7 @@ final class IntervalTimerManager {
 
     var taskName: String = ""
     var queue: [QueueTask] = []
+    var backlog: [BacklogItem] = []
     var addedNote: String? = nil
 
     var completedToday: [HistoryEntry] = []
@@ -369,6 +370,35 @@ final class IntervalTimerManager {
         noteTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.addedNote = nil }
     }
 
+    func addToBacklog(name raw: String) {
+        let name = raw.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Task {
+            do {
+                _ = try await TaskStore.createEntry(task: name, estimatedMinutes: 60, backlog: true)
+                refreshCompleted()
+            } catch {
+                print("Backlog add failed: \(error)")
+            }
+        }
+    }
+
+    func planBacklog(_ item: BacklogItem) {
+        do {
+            try TaskStore.planBacklog(taskId: item.id)
+            backlog.removeAll { $0.id == item.id }
+            flash("Planned · \(item.title)")
+            refreshCompleted()
+        } catch {
+            print("Backlog plan failed: \(error)")
+        }
+    }
+
+    func removeFromBacklog(_ item: BacklogItem) {
+        backlog.removeAll { $0.id == item.id }
+        Task { try? await TaskStore.archiveEntry(taskId: item.id) }
+    }
+
     func removeFromQueue(id: UUID) {
         if let task = queue.first(where: { $0.id == id }), let pageId = task.taskId {
             Task { try? await TaskStore.archiveEntry(taskId: pageId) }
@@ -387,8 +417,10 @@ final class IntervalTimerManager {
             do {
                 let entries = try await TaskStore.fetchTodayEntries()
                 let queued = try await TaskStore.fetchQueued()
+                let backlog = try TaskStore.fetchBacklog()
                 await MainActor.run {
                     self.completedToday = entries
+                    self.backlog = backlog
                     self.applyQueued(queued)
                     self.pushPins()
                 }

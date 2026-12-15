@@ -15,6 +15,11 @@ struct HistoryEntry: Identifiable {
     let startedAt: Date?
 }
 
+struct BacklogItem: Identifiable {
+    let id: String
+    let title: String
+}
+
 
 nonisolated enum TaskStore {
     nonisolated(unsafe) static var dbURL: URL = FileManager.default
@@ -25,14 +30,19 @@ nonisolated enum TaskStore {
     nonisolated(unsafe) private static var db: OpaquePointer?
 
 
-    static func createEntry(task: String, estimatedMinutes: Int, isQueued: Bool = false, plannedStart: Date? = nil) async throws -> String {
+    static func createEntry(task: String, estimatedMinutes: Int, isQueued: Bool = false, plannedStart: Date? = nil, backlog: Bool = false) async throws -> String {
         let id = UUID().uuidString
         let now = iso(Date())
         try write("""
-            INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,started_at,updated_at,dirty,planned_start)
-            VALUES(?,?,?,?,?,?,?,?,1,?)
-            """, [id, task, estimatedMinutes, estimatedMinutes, isQueued ? "queued" : "running", now, isQueued ? nil : now, stamp(), plannedStart.map(isoMs)])
+            INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,started_at,updated_at,dirty,planned_start,backlog)
+            VALUES(?,?,?,?,?,?,?,?,1,?,?)
+            """, [id, task, estimatedMinutes, estimatedMinutes, isQueued || backlog ? "queued" : "running", now, isQueued || backlog ? nil : now, stamp(),
+                   backlog ? nil : plannedStart.map(isoMs), backlog ? 1 : 0])
         return id
+    }
+
+    static func planBacklog(taskId: String) throws {
+        try write("UPDATE tasks SET backlog=0, planned_start=NULL, updated_at=?, dirty=1 WHERE id=? AND status='queued'", [stamp(), taskId])
     }
 
     static func setPlannedStart(taskId: String, _ plannedStart: Date?) throws {
@@ -104,8 +114,13 @@ nonisolated enum TaskStore {
     }
 
     static func fetchQueued() async throws -> [(id: String, title: String, estimatedMinutes: Int, plannedStart: Date?, comments: String)] {
-        try query("SELECT id,title,estimated_minutes,planned_start,comments FROM tasks WHERE status='queued' AND deleted_at IS NULL ORDER BY created_at",
+        try query("SELECT id,title,estimated_minutes,planned_start,comments FROM tasks WHERE status='queued' AND backlog=0 AND deleted_at IS NULL ORDER BY created_at",
                   []) { s in (text(s, 0)!, text(s, 1)!, Int(sqlite3_column_int64(s, 2)), text(s, 3).flatMap(dateMs), text(s, 4) ?? "") }
+    }
+
+    static func fetchBacklog() throws -> [BacklogItem] {
+        try query("SELECT id,title FROM tasks WHERE status='queued' AND backlog=1 AND deleted_at IS NULL ORDER BY created_at",
+                  []) { s in BacklogItem(id: text(s, 0)!, title: text(s, 1)!) }
     }
 
     static func fetchRunning() throws -> [(id: String, title: String, estimatedMinutes: Int, startedAt: Date?, checkInMinutes: Int?, plannedMinutes: Int)] {
@@ -134,16 +149,16 @@ nonisolated enum TaskStore {
     static func upsertRemote(_ rows: [SyncRow]) throws {
         for r in rows {
             try? run("""
-                INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+                INSERT INTO tasks(\(SyncRow.columns),dirty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes,
                   actual_seconds=excluded.actual_seconds, status=excluded.status, comments=excluded.comments,
                   created_at=excluded.created_at, started_at=excluded.started_at, finished_at=excluded.finished_at,
                   deleted_at=excluded.deleted_at, updated_at=excluded.updated_at,
                   check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start,
-                  planned_minutes=excluded.planned_minutes, dirty=0
+                  planned_minutes=excluded.planned_minutes, backlog=excluded.backlog, dirty=0
                 WHERE excluded.updated_at > tasks.updated_at
                 """, [r.id, r.title, r.estimated_minutes, r.actual_seconds, r.status, r.comments,
-                      r.created_at, r.started_at, r.finished_at, r.deleted_at, r.updated_at, r.check_in_minutes, r.planned_start, r.planned_minutes])
+                      r.created_at, r.started_at, r.finished_at, r.deleted_at, r.updated_at, r.check_in_minutes, r.planned_start, r.planned_minutes, r.backlog ?? 0])
         }
     }
 
@@ -195,7 +210,8 @@ nonisolated enum TaskStore {
               dirty INTEGER NOT NULL DEFAULT 0,
               check_in_minutes INTEGER,
               planned_start TEXT,
-              planned_minutes INTEGER
+              planned_minutes INTEGER,
+              backlog INTEGER NOT NULL DEFAULT 0
             );
             COMMIT;
             """
@@ -203,15 +219,16 @@ nonisolated enum TaskStore {
         var s: OpaquePointer?
         sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
         let version = sqlite3_column_int(s, 0); sqlite3_finalize(s)
-        if version < 5 {
+        if version < 6 {
             let up = """
                 BEGIN IMMEDIATE;
                 \(version == 1 ? "ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''; ALTER TABLE tasks ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;" : "")
                 \(version < 2 ? "UPDATE tasks SET updated_at = substr(coalesce(finished_at,started_at,created_at),1,19)||'.000Z', dirty=1 WHERE updated_at='';" : "")
                 \(version > 0 && version < 3 ? "ALTER TABLE tasks ADD COLUMN check_in_minutes INTEGER;" : "")
                 \(version > 0 && version < 4 ? "ALTER TABLE tasks ADD COLUMN planned_start TEXT;" : "")
-                \(version > 0 ? "ALTER TABLE tasks ADD COLUMN planned_minutes INTEGER; UPDATE tasks SET planned_minutes = estimated_minutes;" : "")
-                PRAGMA user_version = 5;
+                \(version > 0 && version < 5 ? "ALTER TABLE tasks ADD COLUMN planned_minutes INTEGER; UPDATE tasks SET planned_minutes = estimated_minutes;" : "")
+                \(version > 0 ? "ALTER TABLE tasks ADD COLUMN backlog INTEGER NOT NULL DEFAULT 0;" : "")
+                PRAGMA user_version = 6;
                 COMMIT;
                 """
             guard sqlite3_exec(handle, up, nil, nil, nil) == SQLITE_OK else {
@@ -260,16 +277,18 @@ nonisolated struct SyncRow: Codable, Equatable {
     var check_in_minutes: Int?
     var planned_start: String?
     var planned_minutes: Int?
+    var backlog: Int?
 
-    static let columns = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes"
+    static let columns = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes,backlog"
 
     init(id: String, title: String, estimated_minutes: Int = 10, actual_seconds: Int = 0, status: String = "queued",
          comments: String = "", created_at: String, started_at: String? = nil, finished_at: String? = nil,
-         deleted_at: String? = nil, updated_at: String, check_in_minutes: Int? = nil, planned_start: String? = nil, planned_minutes: Int? = nil) {
+         deleted_at: String? = nil, updated_at: String, check_in_minutes: Int? = nil, planned_start: String? = nil, planned_minutes: Int? = nil, backlog: Int? = nil) {
         self.id = id; self.title = title; self.estimated_minutes = estimated_minutes; self.actual_seconds = actual_seconds
         self.status = status; self.comments = comments; self.created_at = created_at; self.started_at = started_at
         self.finished_at = finished_at; self.deleted_at = deleted_at; self.updated_at = updated_at
         self.check_in_minutes = check_in_minutes; self.planned_start = planned_start; self.planned_minutes = planned_minutes
+        self.backlog = backlog
     }
 
     init(_ s: OpaquePointer) {
@@ -279,7 +298,8 @@ nonisolated struct SyncRow: Codable, Equatable {
                   started_at: t(7), finished_at: t(8), deleted_at: t(9), updated_at: t(10)!,
                   check_in_minutes: sqlite3_column_type(s, 11) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 11)),
                   planned_start: t(12),
-                  planned_minutes: sqlite3_column_type(s, 13) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 13)))
+                  planned_minutes: sqlite3_column_type(s, 13) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(s, 13)),
+                  backlog: Int(sqlite3_column_int64(s, 14)))
     }
 
     func encode(to e: Encoder) throws {
@@ -291,5 +311,6 @@ nonisolated struct SyncRow: Codable, Equatable {
         try c.encode(finished_at, forKey: .finished_at); try c.encode(deleted_at, forKey: .deleted_at)
         try c.encode(updated_at, forKey: .updated_at); try c.encode(check_in_minutes, forKey: .check_in_minutes)
         try c.encode(planned_start, forKey: .planned_start); try c.encode(planned_minutes, forKey: .planned_minutes)
+        try c.encode(backlog, forKey: .backlog)
     }
 }

@@ -28,7 +28,7 @@ describe("write tools", () => {
   it("are listed with their rules", async () => {
     const j: any = await (await rpc("tools/list", {})).json();
     const tools = Object.fromEntries(j.result.tools.map((t: any) => [t.name, t.description]));
-    for (const name of ["add_task", "move_task", "update_task", "delete_task"]) expect(tools[name]).toMatch(/queued|unstarted/);
+    for (const name of ["add_task", "move_task", "plan_task", "update_task", "delete_task"]) expect(tools[name]).toMatch(/queued|unstarted/);
     expect(tools.add_task).toMatch(/past/);
     expect(tools.move_task).toMatch(/finished or running/);
   });
@@ -126,5 +126,42 @@ describe("write tools", () => {
     expect(synced[0].deleted_at).not.toBeNull();
     expect((await call("get_queue", {})).data).toEqual([]);
     expect((await call("delete_task", { id: data.id })).data.error).toBe(`no task with id ${data.id}`);
+  });
+
+  it("backlog tasks stay off the queue and day summary until planned", async () => {
+    const plain = (await call("add_task", { title: "today" })).data;
+    const { isError, data } = await call("add_task", { title: "someday", backlog: true });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ status: "queued", backlog: 1, planned_start: null });
+    expect(plain.backlog).toBe(0);
+    expect((await byId(data.id)).backlog).toBe(1);
+    expect((await call("get_queue", {})).data.map((t: any) => t.id)).toEqual([plain.id]);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
+    expect((await call("day_summary", { date: day })).data.tasks.map((t: any) => t.id)).toEqual([plain.id]);
+    expect((await call("list_tasks", { status: "queued" })).data.find((t: any) => t.id === data.id).backlog).toBe(1);
+    expect((await call("run_sql", { sql: "SELECT count(*) AS n FROM tasks WHERE backlog = 1" })).data.rows[0].n).toBe(1);
+    expect((await call("add_task", { title: "x", backlog: true, planned_start: "23:59" })).isError).toBe(true);
+
+    const { now } = await pull();
+    const planned = await call("plan_task", { id: data.id });
+    expect(planned.isError).toBe(false);
+    expect(planned.data).toMatchObject({ backlog: 0, planned_start: null });
+    expect((await pull(now)).tasks.map((t: any) => [t.id, t.backlog])).toEqual([[data.id, 0]]);
+    expect((await call("get_queue", {})).data.map((t: any) => t.id)).toEqual([plain.id, data.id]);
+  });
+
+  it("move_task pins a backlog task onto the plan", async () => {
+    const { data } = await call("add_task", { title: "someday", backlog: true });
+    const at = up5(Date.now() + 120 * MIN);
+    const moved = await call("move_task", { id: data.id, planned_start: iso(at) });
+    expect(moved.isError).toBe(false);
+    expect(moved.data).toMatchObject({ backlog: 0, planned_start: iso(at) });
+    expect((await call("get_queue", {})).data.map((t: any) => t.id)).toEqual([data.id]);
+  });
+
+  it("plan_task follows the write rules", async () => {
+    await put([row({ id: "done1", status: "done", backlog: 1, started_at: iso(Date.now() - 3600_000), finished_at: iso(Date.now() - 1800_000), actual_seconds: 1800 })]);
+    expect((await call("plan_task", { id: "done1" })).data.error).toBe("finished or running tasks can't be changed");
+    expect((await call("plan_task", { id: "nope" })).data.error).toBe("no task with id nope");
   });
 });

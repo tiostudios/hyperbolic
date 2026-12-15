@@ -23,7 +23,7 @@ const unauthorized = () => new Response("unauthorized", { status: 401, headers: 
 type Task = {
   id: string; title: string; estimated_minutes: number; actual_seconds: number; status: string; comments: string;
   created_at: string; started_at: string | null; finished_at: string | null; deleted_at: string | null; updated_at: string;
-  check_in_minutes: number | null; planned_start: string | null; planned_minutes: number | null;
+  check_in_minutes: number | null; planned_start: string | null; planned_minutes: number | null; backlog: number;
 };
 
 function parseTask(r: any): Task | string {
@@ -43,21 +43,22 @@ function parseTask(r: any): Task | string {
   if (!optTs("planned_start")) return `bad planned_start for ${r.id}`;
   if (r.check_in_minutes != null && !(Number.isInteger(r.check_in_minutes) && r.check_in_minutes >= 1 && r.check_in_minutes <= 120)) return `bad check_in_minutes for ${r.id}`;
   if (r.planned_minutes != null && !(Number.isInteger(r.planned_minutes) && r.planned_minutes >= 1 && r.planned_minutes <= 1440)) return `bad planned_minutes for ${r.id}`;
+  if (r.backlog != null && r.backlog !== 0 && r.backlog !== 1) return `bad backlog for ${r.id}`;
   return {
     id: r.id, title: r.title, estimated_minutes: r.estimated_minutes, actual_seconds: r.actual_seconds, status: r.status, comments: r.comments,
     created_at: r.created_at, started_at: r.started_at ?? null, finished_at: r.finished_at ?? null, deleted_at: r.deleted_at ?? null, updated_at: r.updated_at,
-    check_in_minutes: r.check_in_minutes ?? null, planned_start: r.planned_start ?? null, planned_minutes: r.planned_minutes ?? null,
+    check_in_minutes: r.check_in_minutes ?? null, planned_start: r.planned_start ?? null, planned_minutes: r.planned_minutes ?? null, backlog: r.backlog ?? 0,
   };
 }
 
-const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes";
+const CLIENT_COLS = "id,title,estimated_minutes,actual_seconds,status,comments,created_at,started_at,finished_at,deleted_at,updated_at,check_in_minutes,planned_start,planned_minutes,backlog";
 
 const UPSERT = `INSERT INTO tasks (${CLIENT_COLS},synced_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   ON CONFLICT(id) DO UPDATE SET title=excluded.title, estimated_minutes=excluded.estimated_minutes, actual_seconds=excluded.actual_seconds,
     status=excluded.status, comments=excluded.comments, created_at=excluded.created_at, started_at=excluded.started_at,
     finished_at=excluded.finished_at, deleted_at=excluded.deleted_at, updated_at=excluded.updated_at,
-    check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start, planned_minutes=excluded.planned_minutes, synced_at=excluded.synced_at
+    check_in_minutes=excluded.check_in_minutes, planned_start=excluded.planned_start, planned_minutes=excluded.planned_minutes, backlog=excluded.backlog, synced_at=excluded.synced_at
   WHERE excluded.updated_at > tasks.updated_at`;
 
 async function putTasks(req: Request, env: Env) {
@@ -74,7 +75,7 @@ async function putTasks(req: Request, env: Env) {
     rows.push(t);
   }
   const results = rows.length
-    ? await env.DB.batch(rows.map((t) => env.DB.prepare(UPSERT).bind(t.id, t.title, t.estimated_minutes, t.actual_seconds, t.status, t.comments, t.created_at, t.started_at, t.finished_at, t.deleted_at, t.updated_at, t.check_in_minutes, t.planned_start, t.planned_minutes)))
+    ? await env.DB.batch(rows.map((t) => env.DB.prepare(UPSERT).bind(t.id, t.title, t.estimated_minutes, t.actual_seconds, t.status, t.comments, t.created_at, t.started_at, t.finished_at, t.deleted_at, t.updated_at, t.check_in_minutes, t.planned_start, t.planned_minutes, t.backlog)))
     : [];
   const applied = results.reduce((n, r) => n + (r.meta.changes > 0 ? 1 : 0), 0);
   if (applied) await notifyChanged(env);

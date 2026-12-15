@@ -9,6 +9,8 @@ import SQLite3
         case "migrate3": try await migrate3()
         case "migrate4": try await migrate4()
         case "migrate5": try await migrate5()
+        case "migrate6": try await migrate6()
+        case "backlog": try await backlog()
         case "runs": try await runs()
         case "live": live()
         default: try await roundTrip()
@@ -44,7 +46,7 @@ import SQLite3
         assert(q.count == 1 && q[0].id == "c")
 
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "5")
+        assert(scalar(h2, "PRAGMA user_version") == "6")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE check_in_minutes IS NULL AND planned_start IS NULL") == "3", "v1 rows get the v3 and v4 columns too")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE planned_minutes = estimated_minutes") == "3", "v1 rows get planned_minutes backfilled")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='a'") == "2026-01-01T10:20:00.000Z", "finished_at wins")
@@ -203,7 +205,7 @@ import SQLite3
         let running = try TaskStore.fetchRunning()
         assert(running.count == 1 && running[0].checkInMinutes == nil && running[0].estimatedMinutes == 30)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "5")
+        assert(scalar(h2, "PRAGMA user_version") == "6")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v3 migration must not re-upload rows")
         assert(scalar(h2, "SELECT updated_at FROM tasks WHERE id='r'") == "2026-01-02T10:01:00.000Z")
         sqlite3_close(h2)
@@ -229,7 +231,7 @@ import SQLite3
         let q = try await TaskStore.fetchQueued()
         assert(q.count == 1 && q[0].id == "q" && q[0].estimatedMinutes == 60 && q[0].plannedStart == nil)
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "5")
+        assert(scalar(h2, "PRAGMA user_version") == "6")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v4 migration must not re-upload rows")
         assert(scalar(h2, "SELECT check_in_minutes||comments||updated_at FROM tasks WHERE id='q'") == "15note2026-01-02T10:00:00.000Z", "row intact")
         sqlite3_close(h2)
@@ -258,12 +260,104 @@ import SQLite3
         TaskStore.dbURL = url
         _ = try await TaskStore.fetchQueued()
         let h2 = rawOpen(url)
-        assert(scalar(h2, "PRAGMA user_version") == "5")
+        assert(scalar(h2, "PRAGMA user_version") == "6")
         assert(scalar(h2, "SELECT group_concat(id||planned_minutes, ',') FROM (SELECT * FROM tasks ORDER BY id)") == "d83,q60", "backfill = estimated_minutes")
         assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v5 migration must not re-upload rows")
         assert(scalar(h2, "SELECT planned_start||updated_at FROM tasks WHERE id='q'") == "2026-01-02T15:00:00.000Z2026-01-02T10:00:00.000Z", "row intact")
         sqlite3_close(h2)
         print("v5 migration OK")
+    }
+
+    static func migrate6() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("v5-\(UUID().uuidString)/intervals.sqlite")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let h = rawOpen(url)
+        let v5 = """
+            CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, estimated_minutes INTEGER NOT NULL,
+              actual_seconds INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL CHECK(status IN ('queued','running','paused','done','not_done')),
+              comments TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, deleted_at TEXT,
+              updated_at TEXT NOT NULL DEFAULT '', dirty INTEGER NOT NULL DEFAULT 0, check_in_minutes INTEGER, planned_start TEXT, planned_minutes INTEGER);
+            PRAGMA user_version = 5;
+            INSERT INTO tasks VALUES('d','done',83,4980,'done','','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','2026-01-02T11:23:00Z',NULL,'2026-01-02T11:23:00.000Z',0,NULL,NULL,30);
+            INSERT INTO tasks VALUES('q','later',60,0,'queued','n','2026-01-02T10:00:00Z',NULL,NULL,NULL,'2026-01-02T10:00:00.000Z',0,NULL,'2026-01-02T15:00:00.000Z',60);
+            """
+        assert(sqlite3_exec(h, v5, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(h)
+        TaskStore.dbURL = url
+        let q = try await TaskStore.fetchQueued()
+        assert(q.map(\.id) == ["q"], "existing queued rows stay on the plan")
+        let none = try TaskStore.fetchBacklog()
+        assert(none.isEmpty)
+        let h2 = rawOpen(url)
+        assert(scalar(h2, "PRAGMA user_version") == "6")
+        assert(scalar(h2, "SELECT group_concat(id||backlog||planned_minutes, ',') FROM (SELECT * FROM tasks ORDER BY id)") == "d030,q060", "backlog defaults to 0, plan kept")
+        assert(scalar(h2, "SELECT count(*) FROM tasks WHERE dirty=1") == "0", "v6 migration must not re-upload rows")
+        assert(scalar(h2, "SELECT planned_start||updated_at||comments FROM tasks WHERE id='q'") == "2026-01-02T15:00:00.000Z2026-01-02T10:00:00.000Zn", "row intact")
+        sqlite3_close(h2)
+        print("v6 migration OK")
+    }
+
+    static func backlog() async throws {
+        TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("bl-\(UUID().uuidString)/intervals.sqlite")
+        _ = try TaskStore.fetchBacklog()
+        let h = rawOpen(TaskStore.dbURL)
+        func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
+
+        let b = try await TaskStore.createEntry(task: "someday", estimatedMinutes: 60, plannedStart: Date(), backlog: true)
+        assert(field(b, "status") == "queued" && field(b, "backlog") == "1" && field(b, "started_at") == nil && field(b, "planned_start") == nil && field(b, "dirty") == "1")
+        let q0 = try await TaskStore.fetchQueued(), b0 = try TaskStore.fetchBacklog(), t0 = try await TaskStore.fetchTodayEntries()
+        assert(q0.isEmpty, "backlog never reaches the queue")
+        assert(b0.map(\.id) == [b])
+        assert(t0.isEmpty, "backlog never counts as today's work")
+        let pushed = try TaskStore.fetchDirty().first { $0.id == b }
+        assert(pushed?.backlog == 1, "backlog flag pushed")
+        let json = String(data: try JSONEncoder().encode(pushed!), encoding: .utf8)!
+        assert(json.contains("\"backlog\":1"), json)
+        try TaskStore.clearDirty(try TaskStore.fetchDirty())
+
+        try TaskStore.planBacklog(taskId: b)
+        assert(field(b, "backlog") == "0" && field(b, "dirty") == "1" && field(b, "planned_start") == nil)
+        let q = try await TaskStore.fetchQueued()
+        assert(q.count == 1 && q[0].id == b && q[0].plannedStart == nil, "planned item flows unpinned")
+        let b1 = try TaskStore.fetchBacklog(), d1 = try TaskStore.fetchDirty()
+        assert(b1.isEmpty)
+        assert(d1.first { $0.id == b }?.backlog == 0, "plan pushes backlog=0")
+        try TaskStore.clearDirty(try TaskStore.fetchDirty())
+
+        let r = SyncRow(id: "rb", title: "from B", created_at: "2026-02-01T00:00:00.000Z", updated_at: "2026-02-01T00:00:00.000Z", backlog: 1)
+        let rBack = try JSONDecoder().decode(SyncRow.self, from: try JSONEncoder().encode(r))
+        assert(rBack == r, "backlog survives JSON")
+        try TaskStore.upsertRemote([r])
+        assert(field("rb", "backlog") == "1" && field("rb", "dirty") == "0", "pulled backlog stored")
+        let b2 = try TaskStore.fetchBacklog(), q2 = try await TaskStore.fetchQueued()
+        assert(b2.map(\.id) == ["rb"] && !q2.contains { $0.id == "rb" })
+        var planned = r; planned.backlog = 0; planned.updated_at = "2026-02-02T00:00:00.000Z"
+        try TaskStore.upsertRemote([planned])
+        let q3 = try await TaskStore.fetchQueued()
+        assert(field("rb", "backlog") == "0" && q3.contains { $0.id == "rb" }, "remote plan lands")
+        let old = try JSONDecoder().decode(SyncRow.self, from: Data(#"{"id":"o","title":"t","estimated_minutes":1,"actual_seconds":0,"status":"queued","comments":"","created_at":"2026-02-01T00:00:00.000Z","updated_at":"2026-02-01T00:00:00.000Z"}"#.utf8))
+        assert(old.backlog == nil, "missing key decodes as nil")
+        try TaskStore.upsertRemote([old])
+        assert(field("o", "backlog") == "0", "old-client row lands on the plan")
+
+        let m = IntervalTimerManager()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        m.addToBacklog(name: "  idea  ")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let item = m.backlog.first { $0.title == "idea" }!
+        assert(!m.queue.contains { $0.taskId == item.id } && m.nextQueued?.taskId != item.id, "backlog stays off the queue and Up next")
+        m.planBacklog(item)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        assert(!m.backlog.contains { $0.id == item.id } && m.queue.contains { $0.taskId == item.id }, "planned item joins the queue")
+        m.addToBacklog(name: "drop me")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let drop = m.backlog.first { $0.title == "drop me" }!
+        m.removeFromBacklog(drop)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let b4 = try TaskStore.fetchBacklog()
+        assert(field(drop.id, "deleted_at") != nil && b4.allSatisfy { $0.id != drop.id }, "delete is a soft delete")
+        print("backlog OK")
     }
 
     static func runs() async throws {
@@ -420,7 +514,7 @@ import SQLite3
         sqlite3_open(TaskStore.dbURL.path, &h)
         var s: OpaquePointer?
         sqlite3_prepare_v2(h, "PRAGMA user_version", -1, &s, nil); sqlite3_step(s)
-        assert(sqlite3_column_int(s, 0) == 5); sqlite3_finalize(s)
+        assert(sqlite3_column_int(s, 0) == 6); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "PRAGMA journal_mode", -1, &s, nil); sqlite3_step(s)
         assert(String(cString: sqlite3_column_text(s, 0)) == "wal"); sqlite3_finalize(s)
         sqlite3_prepare_v2(h, "SELECT deleted_at FROM tasks WHERE id=?", -1, &s, nil)

@@ -6,7 +6,7 @@ export const STATUSES = ["queued", "running", "paused", "done", "not_done"] as c
 const DEFAULT_TZ = "Europe/Madrid";
 const WHEN = "COALESCE(finished_at, started_at, created_at)";
 const PLANNED = "COALESCE(planned_minutes, estimated_minutes)";
-const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start";
+const COLS = "id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog";
 const LIVE = "tasks AS (SELECT * FROM main.tasks WHERE deleted_at IS NULL)";
 
 function tzOffset(ms: number, tz: string) {
@@ -48,7 +48,7 @@ export async function listTasks(db: D1Database, a: { from?: string; to?: string;
 }
 
 export async function daySummary(db: D1Database, date: string, tz?: string) {
-  const tasks = (await listTasks(db, { from: date, to: date, limit: ROW_CAP, tz })) as { status: string; actual_seconds: number }[];
+  const tasks = ((await listTasks(db, { from: date, to: date, limit: ROW_CAP, tz })) as { status: string; actual_seconds: number; backlog: number }[]).filter((t) => !t.backlog);
   const secs = tasks.reduce((s, t) => s + t.actual_seconds, 0);
   return {
     date,
@@ -78,7 +78,7 @@ export async function estimateAccuracy(db: D1Database, from?: string, to?: strin
 }
 
 export const getQueue = (db: D1Database) =>
-  all(db, `SELECT ${COLS} FROM tasks WHERE status IN ('running','paused','queued')
+  all(db, `SELECT ${COLS} FROM tasks WHERE status IN ('running','paused','queued') AND backlog = 0
     ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, created_at`);
 
 const FORBIDDEN = /\b(attach|detach|pragma|insert|update|delete|drop|alter|create|replace|vacuum|reindex)\b|load_extension|\bmain\s*\.|\btemp\s*\.|sqlite_|d1_|pragma_/i;
@@ -131,13 +131,14 @@ async function place(db: D1Database, at: number, tz: string) {
 
 const getTask = async (db: D1Database, id: string) => (await all(db, `SELECT ${COLS} FROM tasks WHERE id = ?`, id))[0];
 
-export async function addTask(db: D1Database, a: { title: string; minutes: number; planned_start?: string; tz?: string }) {
+export async function addTask(db: D1Database, a: { title: string; minutes: number; planned_start?: string; backlog?: boolean; tz?: string }) {
   const tz = a.tz ?? DEFAULT_TZ;
+  if (a.backlog && a.planned_start) throw new Error("a backlog task has no planned_start; add it to the backlog, then plan_task it");
   const p = a.planned_start ? await place(db, parseStart(a.planned_start, tz), tz) : { planned_start: null, note: undefined };
   const id = crypto.randomUUID().toUpperCase();
   const now = new Date().toISOString();
-  await db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, synced_at)
-    VALUES (?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ${SYNCED})`).bind(id, a.title, a.minutes, a.minutes, now, now, p.planned_start).run();
+  await db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, backlog, synced_at)
+    VALUES (?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ?, ${SYNCED})`).bind(id, a.title, a.minutes, a.minutes, now, now, p.planned_start, a.backlog ? 1 : 0).run();
   return { ...(await getTask(db, id)), ...(p.note && { note: p.note }) };
 }
 
@@ -156,8 +157,10 @@ async function changeQueued(db: D1Database, id: string, set: Record<string, unkn
 export async function moveTask(db: D1Database, a: { id: string; planned_start: string; tz?: string }) {
   const tz = a.tz ?? DEFAULT_TZ;
   const p = await place(db, parseStart(a.planned_start, tz), tz);
-  return { ...(await changeQueued(db, a.id, { planned_start: p.planned_start })), ...(p.note && { note: p.note }) };
+  return { ...(await changeQueued(db, a.id, { planned_start: p.planned_start, backlog: 0 })), ...(p.note && { note: p.note }) };
 }
+
+export const planTask = (db: D1Database, id: string) => changeQueued(db, id, { planned_start: null, backlog: 0 });
 
 export function updateTask(db: D1Database, a: { id: string; title?: string; minutes?: number }) {
   if (a.title === undefined && a.minutes === undefined) throw new Error("nothing to update: pass title and/or minutes");
@@ -195,11 +198,11 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
     inputSchema: { from: date.optional(), to: date.optional(), tz }, annotations: ro,
   }, (a) => safe(() => estimateAccuracy(db, a.from, a.to, a.tz)));
   s.registerTool("get_queue", {
-    description: "Running, paused and queued tasks, in that order, oldest first.",
+    description: "Running, paused and queued tasks, in that order, oldest first. Backlog tasks are not on the plan and are left out (list_tasks shows them with backlog = 1).",
     inputSchema: {}, annotations: ro,
   }, () => safe(() => getQueue(db)));
   s.registerTool("run_sql", {
-    description: `Read-only SELECT against table tasks(id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC. planned_minutes is the original plan (null on old rows); estimated_minutes is the final timebox incl. extensions.`,
+    description: `Read-only SELECT against table tasks(id, title, planned_minutes, estimated_minutes, actual_seconds, status, comments, created_at, started_at, finished_at, planned_start, backlog). Single statement, max ${ROW_CAP} rows. Timestamps are ISO8601 UTC. planned_minutes is the original plan (null on old rows); estimated_minutes is the final timebox incl. extensions. backlog = 1 marks an unscheduled queued task that is not on the plan.`,
     inputSchema: { sql: z.string() }, annotations: ro,
   }, (a) => safe(() => runSql(db, a.sql)));
   const rules = "Only queued (unstarted) tasks can be changed; done, not done, stopped and running tasks never move.";
@@ -209,13 +212,17 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
   const minutes = z.number().int().min(5).max(480);
   const start = z.string().describe('ISO8601 with offset (e.g. "2026-12-13T15:30:00+01:00") or "HH:mm" for today in tz');
   s.registerTool("add_task", {
-    description: `Add an unstarted task to the plan. Without planned_start it flows into the first free gap of the queue; with it, it is pinned to that time. ${placing} Returns the new row.`,
-    inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(60).describe("planned length, 5-480, default 60"), planned_start: start.optional(), tz },
+    description: `Add an unstarted task to the plan. Without planned_start it flows into the first free gap of the queue; with it, it is pinned to that time. With backlog: true it goes to the backlog instead (not on the plan, no planned_start) until plan_task or move_task. ${placing} Returns the new row.`,
+    inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(60).describe("planned length, 5-480, default 60"), planned_start: start.optional(), backlog: z.boolean().default(false).describe("park it in the backlog, default false"), tz },
   }, (a) => safe(() => wrote(() => addTask(db, a))));
   s.registerTool("move_task", {
-    description: `Pin a queued task to a new start time. ${rules} ${placing}`,
+    description: `Pin a queued task to a new start time; a backlog task moves onto the plan. ${rules} ${placing}`,
     inputSchema: { id, planned_start: start, tz },
   }, (a) => safe(() => wrote(() => moveTask(db, a))));
+  s.registerTool("plan_task", {
+    description: `Move a backlog task onto the plan, unpinned: it flows into the first free gap of the queue. Use move_task to pin it to a time instead. ${rules}`,
+    inputSchema: { id },
+  }, (a) => safe(() => wrote(() => planTask(db, a.id))));
   s.registerTool("update_task", {
     description: `Rename a queued task and/or change its planned length (minutes 5-480). ${rules}`,
     inputSchema: { id, title: title.optional(), minutes: minutes.optional() },

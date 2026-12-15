@@ -14,8 +14,9 @@ MCP uses the SDK's `WebStandardStreamableHTTPServerTransport`, stateless, JSON r
 
 AIs place tasks into the plan; the notch app picks them up on its next pull (every 60 s, and when the notch opens).
 
-- `add_task(title, minutes=60, planned_start?, tz?)` inserts a queued task. `minutes` is 5..480 and sets both `planned_minutes` and `estimated_minutes`. Without `planned_start` the task flows into the first free gap.
-- `move_task(id, planned_start, tz?)` pins a queued task to a new start.
+- `add_task(title, minutes=60, planned_start?, tz?)` inserts a queued task. `minutes` is 5..480 and sets both `planned_minutes` and `estimated_minutes`. Without `planned_start` the task flows into the first free gap. With `backlog: true` it is parked in the backlog (`backlog = 1`, still `status = 'queued'`), which `get_queue`, `day_summary` and the notch timeline leave out.
+- `move_task(id, planned_start, tz?)` pins a queued task to a new start; a backlog task moves onto the plan.
+- `plan_task(id)` moves a backlog task onto the plan, unpinned, so it flows into the first free gap.
 - `update_task(id, title?, minutes?)` renames and/or resizes a queued task.
 - `delete_task(id)` soft-deletes a queued task (`deleted_at`), which syncs to every laptop.
 

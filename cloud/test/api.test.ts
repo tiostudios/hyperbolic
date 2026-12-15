@@ -88,6 +88,16 @@ describe("sync", () => {
     for (const bad of [0, 1441, 2.5, "30", -1]) expect((await put([row({ planned_minutes: bad })])).status).toBe(400);
     expect((await put([row({ id: "m3", planned_minutes: 1 }), row({ id: "m4", planned_minutes: 1440 })])).status).toBe(200);
   });
+  it("backlog round-trips, defaults to 0 for old clients, and is validated", async () => {
+    await put([row({ id: "b1", backlog: 1 }), row({ id: "b2" }), row({ id: "b3", backlog: null })]);
+    const by = Object.fromEntries((await get()).tasks.map((t: any) => [t.id, t]));
+    expect([by.b1.backlog, by.b2.backlog, by.b3.backlog]).toEqual([1, 0, 0]);
+    await put([row({ id: "b1", backlog: 0, updated_at: "2026-12-02T09:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "b1").backlog).toBe(0);
+    await put([row({ id: "b1", backlog: 1, updated_at: "2026-12-01T10:00:00.000Z" })]);
+    expect((await get()).tasks.find((t: any) => t.id === "b1").backlog).toBe(0);
+    for (const bad of [2, -1, true, "1", 0.5]) expect((await put([row({ backlog: bad })])).status).toBe(400);
+  });
   it("400 on bad input", async () => {
     expect((await put([row({ status: "bogus" })])).status).toBe(400);
     expect((await put([row({ updated_at: "yesterday" })])).status).toBe(400);

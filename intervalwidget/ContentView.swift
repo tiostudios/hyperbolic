@@ -308,6 +308,7 @@ struct ReviewView: View {
 
 struct TodayView: View {
     @Bindable var timerManager: IntervalTimerManager
+    @State private var backlogDraft = ""
 
     var body: some View {
         let t = timerManager
@@ -321,7 +322,28 @@ struct TodayView: View {
                      color: (over ?? 0) > 1 ? NotchTheme.warn : .white)
                 Tile(value: "\(t.notDoneCount)", label: "Not done", color: .white)
             }
-            Spacer(minLength: 0)
+            caption("Backlog").padding(.top, 6)
+            TextField("Add to backlog", text: $backlogDraft).field()
+                .onSubmit { t.addToBacklog(name: backlogDraft); backlogDraft = "" }
+            AddedNote(timerManager: t)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(t.backlog) { item in
+                        HStack(spacing: 8) {
+                            Text(item.title).font(.system(size: 13)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Button("→ plan") { t.planBacklog(item) }
+                                .buttonStyle(.borderless).font(.system(size: 12, weight: .semibold)).foregroundStyle(NotchTheme.accent)
+                                .help("Move to today's queue")
+                            Button { t.removeFromBacklog(item) } label: { Image(systemName: "trash").font(.system(size: 11)) }
+                                .buttonStyle(.borderless).foregroundStyle(NotchTheme.dim).help("Delete")
+                        }
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+            .scrollIndicators(.never)
         }
         .padding(16)
         .onAppear { t.refreshCompleted() }
