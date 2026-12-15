@@ -16,7 +16,7 @@ final class NotchController {
         didSet { UserDefaults.standard.set(screenPref, forKey: "notch.screen"); reposition(); updateFullScreen() }
     }
     var isShown = true { didSet { applyVisibility() } }
-    private var coveredByFullScreen = false { didSet { applyVisibility() } }
+    private var coveredByFullScreen = false { didSet { if coveredByFullScreen != oldValue { applyVisibility() } } }
 
     @ObservationIgnored private let timer: IntervalTimerManager
     @ObservationIgnored private let sync: SyncClient
@@ -149,7 +149,7 @@ final class NotchController {
     private func releaseKey() {
         guard let panel, panel.isKeyWindow else { return }
         panel.orderOut(nil)
-        panel.orderFrontRegardless()
+        panel.order(.below, relativeTo: 0)
     }
 
 
