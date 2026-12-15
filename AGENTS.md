@@ -6,3 +6,4 @@
 - Never launch or install the app from a worker; it shares the user's real task database.
 - Data writes, sync, auth and the Cloudflare Worker are hard lines: tests come with the change.
 - Read STATUS.md first.
+- Any commit that changes user-visible behavior, a rule, the schema or an MCP tool updates PRODUCT.md in the same commit.
