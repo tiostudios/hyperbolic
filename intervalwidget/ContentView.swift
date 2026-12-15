@@ -242,9 +242,9 @@ struct RunningView: View {
                 ExtendControl(timer: t).frame(width: 140)
                 Action(title: "Stop") { t.cancel() }.frame(width: 64)
             }
-            Button { t.unstart() } label: { Label("Stop", systemImage: "stop.fill") }
+            Button { t.unstart() } label: { Label("Didn't start", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(.borderless).font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-                .help("Stop and put the task back in the queue, as if never started")
+                .help("Back to queue · time not counted")
         }
         .padding(16)
     }
@@ -302,9 +302,9 @@ struct ReviewView: View {
                 Button("Mark as not done") { save(finished: false) }
                     .buttonStyle(.borderless).font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
                     .disabled(t.isSaving)
-                Button { t.unstart() } label: { Label("Stop", systemImage: "stop.fill") }
+                Button { t.unstart() } label: { Label("Didn't start", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.borderless).font(.system(size: 11)).foregroundStyle(NotchTheme.dim)
-                    .help("Stop and put the task back in the queue, as if never started")
+                    .help("Back to queue · time not counted")
                     .disabled(t.isSaving)
             }
             Spacer(minLength: 0)
@@ -318,7 +318,7 @@ struct ReviewView: View {
             case "\r": savePrimary()
             case "d": save(finished: true)
             case "n": save(finished: false)
-            case "s": if !t.isSaving { t.unstart() }
+            case "u": if !t.isSaving { t.unstart() }
             case "k": if !t.isSaving { t.keepGoing() }
             case "+": t.extend()
             default: return .ignored
