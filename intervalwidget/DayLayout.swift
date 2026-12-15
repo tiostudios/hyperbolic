@@ -11,7 +11,7 @@ struct DayBlock: Identifiable, Equatable {
 
 enum DayLayout {
     static let bandHeight = 16.0
-    static let maxPointsPerHour = 60.0
+    static let pointsPerHour = 120.0
     static let sleepHours = 8
     static let margin: TimeInterval = 600
     static let minBand: TimeInterval = 900
@@ -23,7 +23,6 @@ enum DayLayout {
         let windowStart: Date
         let windowEnd: Date
         let segments: [Segment]
-        let pointsPerHour: Double
         let height: Double
         let labels: [Label]
 
@@ -146,7 +145,7 @@ enum DayLayout {
         return (hourStart, cal.date(byAdding: .hour, value: sleepHours, to: midnight)!)
     }
 
-    static func layout(now: Date, blocks: [DayBlock], availableHeight: Double, cal: Calendar = .current) -> Result {
+    static func layout(now: Date, blocks: [DayBlock], cal: Calendar = .current) -> Result {
         let (ws, we) = window(now: now, cal: cal)
         let total = we.timeIntervalSince(ws)
         func sec(_ d: Date) -> Double { d.timeIntervalSince(ws) }
@@ -182,8 +181,7 @@ enum DayLayout {
 
         let hours = segs.filter { !$0.collapsed }.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) / 3600 }
         let fixed = Double(segs.filter(\.collapsed).count) * bandHeight
-        let pph = hours > 0 ? min(max((availableHeight - fixed) / hours, 4), maxPointsPerHour) : maxPointsPerHour
-        var r = Result(windowStart: ws, windowEnd: we, segments: segs, pointsPerHour: pph, height: fixed + hours * pph, labels: [])
+        var r = Result(windowStart: ws, windowEnd: we, segments: segs, height: fixed + hours * pointsPerHour, labels: [])
 
         var labels: [Label] = []
         for s in segs where !s.collapsed {
@@ -196,7 +194,7 @@ enum DayLayout {
         }
         var kept: [Label] = []
         for l in labels where kept.last.map({ l.y - $0.y >= 13 }) ?? true { kept.append(l) }
-        r = Result(windowStart: ws, windowEnd: we, segments: segs, pointsPerHour: pph, height: r.height, labels: kept)
+        r = Result(windowStart: ws, windowEnd: we, segments: segs, height: r.height, labels: kept)
         return r
     }
 }

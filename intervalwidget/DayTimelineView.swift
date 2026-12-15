@@ -28,9 +28,12 @@ private struct DayPlan: View {
     let now: Date
     private static let left = 50.0
     @State private var moving: (id: String, start: Date)?
-    @State private var dragTop: Double?
+    @State private var dragPointer: (id: String, grab: Double, y: Double)?
+    @State private var edge = 0.0
+    @State private var scroll = ScrollPosition(edge: .top)
+    @State private var visible = CGRect.zero
     @State private var resizing: (id: String, minutes: Int)?
-    @State private var resizeBase: (minutes: Int, pph: Double)?
+    @State private var resizeBase: Int?
     @State private var editing: String?
     @State private var draftNote = ""
     @State private var draft: Date?
@@ -84,22 +87,44 @@ private struct DayPlan: View {
         editing = b.id; draft = b.start; draftFocused = true
     }
 
-    private func resize(_ b: DayBlock, dy: Double, ended: Bool, pph: Double) {
-        let base = resizeBase ?? (Int((b.end.timeIntervalSince(b.start) / 60).rounded()), pph)
+    private func resize(_ b: DayBlock, dy: Double, ended: Bool) {
+        let base = resizeBase ?? Int((b.end.timeIntervalSince(b.start) / 60).rounded())
         resizeBase = base
         let floor = b.kind == .running ? Int(ceil((now.timeIntervalSince(b.start) + 60) / 60)) : 5
-        let m = DayLayout.resizedMinutes(base.minutes, dy: dy, pointsPerHour: base.pph, min: floor)
+        let m = DayLayout.resizedMinutes(base, dy: dy, pointsPerHour: DayLayout.pointsPerHour, min: floor)
         guard ended else { resizing = (b.id, m); return }
         resizing = nil; resizeBase = nil
-        guard m != base.minutes else { return }
+        guard m != base else { return }
         if b.kind == .running { timerManager.resizeRun(minutes: m) }
         else if let q = queued(b.id) { timerManager.editQueued(q.id, name: q.name, minutes: m, note: q.note) }
     }
 
+    private func drag(to y: Double, lay: DayLayout.Result, earliest: Date) {
+        guard let d = dragPointer, let q = queued(d.id) else { return }
+        dragPointer = (d.id, d.grab, y)
+        moving = (d.id, DayLayout.dropStart(lay.date(y - d.grab), minutes: q.minutes, earliest: earliest, windowEnd: lay.windowEnd))
+        edge = y < visible.minY + 24 ? -1 : y > visible.maxY - 24 ? 1 : 0
+    }
+
+    private func autoScroll(lay: DayLayout.Result, earliest: Date) async {
+        while !Task.isCancelled, edge != 0, let d = dragPointer {
+            let top = min(max(visible.minY + edge * 8, 0), max(lay.height - visible.height, 0))
+            let delta = top - visible.minY
+            if delta != 0 {
+                scroll.scrollTo(y: top)
+                visible.origin.y = top
+                drag(to: d.y + delta, lay: lay, earliest: earliest)
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    private func scrollToNow(_ lay: DayLayout.Result) { scroll.scrollTo(y: max(lay.y(now) - 40, 0)) }
+
     var body: some View {
         let all = blocks(moving: moving)
         let hasPlan = all.contains { $0.kind == .running || $0.kind == .queued }
-        let lay = DayLayout.layout(now: now, blocks: all, availableHeight: 560 - 94 - (hasPlan ? 21 : 36))
+        let lay = DayLayout.layout(now: now, blocks: all)
         let earliest = DayLayout.snap(anchor, up: true)
         let lanes = DayLayout.lanes(all.filter { $0.kind != .queued })
         let nextUp = all.first { $0.kind == .queued }?.id
@@ -114,7 +139,7 @@ private struct DayPlan: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             .onTapGesture { closeEditor() }
-            GeometryReader { geo in
+            ScrollView(.vertical) { GeometryReader { geo in
                 let w = geo.size.width - Self.left
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(Rectangle())
@@ -166,20 +191,19 @@ private struct DayPlan: View {
                         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("day"))
                             .onChanged { v in
                                 guard b.kind == .queued, queued(b.id)?.taskId != nil else { return }
-                                let top = dragTop ?? y0
-                                dragTop = top
-                                moving = (b.id, DayLayout.dropStart(lay.date(top + v.translation.height), minutes: queued(b.id)?.minutes ?? 0, earliest: earliest, windowEnd: lay.windowEnd))
+                                if dragPointer == nil { dragPointer = (b.id, v.startLocation.y - y0, v.location.y) }
+                                drag(to: v.location.y, lay: lay, earliest: earliest)
                             }
                             .onEnded { _ in
                                 if let m = moving, dropAllowed(m), let q = queued(m.id) { timerManager.plan(q.id, at: m.start) }
-                                moving = nil; dragTop = nil
+                                moving = nil; dragPointer = nil; edge = 0
                             })
                     }
                     ForEach(all.filter { ($0.kind == .queued || $0.kind == .running) && lay.span($0) != nil }) { b in
                         let (y0, y1) = lay.span(b)!
                         let lane = lanes[b.id] ?? (0, 1)
                         let bw = w / Double(lane.count)
-                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0), cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended, pph: lay.pointsPerHour) }
+                        ResizeHandle(width: bw - (lane.count > 1 ? 2 : 0), cancel: { resizing = nil; resizeBase = nil }) { dy, ended in resize(b, dy: dy, ended: ended) }
                             .offset(x: Self.left + bw * Double(lane.lane), y: DayLayout.handleTop(blockTop: y0, bottom: y1 - 1))
                     }
                     Text(gutter(now)).font(.system(size: 10, weight: .bold).monospacedDigit())
@@ -199,8 +223,12 @@ private struct DayPlan: View {
                     }
                 }
             }
-            .frame(height: lay.height)
-            .onChange(of: open) { _, o in if !o { closeEditor() } }
+            .frame(height: lay.height) }
+            .scrollPosition($scroll)
+            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, r in visible = r }
+            .onAppear { scrollToNow(lay) }
+            .task(id: edge) { await autoScroll(lay: lay, earliest: earliest) }
+            .onChange(of: open) { _, o in if o { scrollToNow(lay) } else { closeEditor() } }
         }
     }
 

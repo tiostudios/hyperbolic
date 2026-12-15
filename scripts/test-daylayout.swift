@@ -7,15 +7,17 @@ import Foundation
         func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(timeZone: cal.timeZone, year: 2026, month: 12, day: d, hour: h, minute: m))! }
         func block(_ s: Date, _ e: Date) -> DayBlock { DayBlock(id: "x", title: "x", start: s, end: e, kind: .done) }
 
-        let a = DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 480, cal: cal)
+        let a = DayLayout.layout(now: at(13, 14, 20), blocks: [], cal: cal)
         assert(a.windowStart == at(13, 12) && a.windowEnd == at(14, 8), "afternoon window runs to tomorrow 08:00")
         assert(a.segments.map(\.collapsed) == [false, true] && a.segments[1].start == at(14, 0), "tomorrow's sleep is one collapsed band")
-        assert(abs(a.pointsPerHour - 464.0 / 12) < 1e-9 && abs(a.height - 480) < 1e-9, "fits 480pt")
-        assert(DayLayout.layout(now: at(13, 14, 20), blocks: [], availableHeight: 2000, cal: cal).pointsPerHour == 60, "capped at 60/h")
-        assert(abs(a.y(at(13, 18)) - 232) < 1e-9 && abs(a.y(at(14, 0)) - 464) < 1e-9 && abs(a.y(at(14, 8)) - 480) < 1e-9, "y maps linearly")
-        assert(abs(a.date(232).timeIntervalSince(at(13, 18))) < 1e-3 && a.date(0) == at(13, 12) && a.date(9999) == at(14, 8), "date inverts y")
+        assert(DayLayout.pointsPerHour == 120, "a 30 min block is 60pt")
+        assert(abs(a.y(at(13, 14, 30)) - a.y(at(13, 14)) - 60) < 1e-9, "30 min == 60pt")
+        assert(abs(a.height - (12 * 120 + 16)) < 1e-9, "height grows with the range: 12 open hours plus one band")
+        assert(abs(a.y(at(13, 18)) - 720) < 1e-9 && abs(a.y(at(14, 0)) - 1440) < 1e-9 && abs(a.y(at(14, 8)) - 1456) < 1e-9, "y maps linearly")
+        assert(abs(a.date(720).timeIntervalSince(at(13, 18))) < 1e-3 && a.date(0) == at(13, 12) && a.date(99999) == at(14, 8), "date inverts y")
+        assert(abs(a.date(a.y(at(13, 15)) + 10).timeIntervalSince(at(13, 15, 5))) < 1e-3, "a 5 min step is 10pt")
 
-        let late = DayLayout.layout(now: at(13, 22), blocks: [DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued)], availableHeight: 430, cal: cal)
+        let late = DayLayout.layout(now: at(13, 22), blocks: [DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued)], cal: cal)
         assert(late.windowEnd == at(14, 8), "evening window ends tomorrow 08:00")
         let lateSpan = late.span(DayBlock(id: "q", title: "q", start: at(14, 0, 15), end: at(14, 0, 45), kind: .queued))
         assert(lateSpan != nil && lateSpan!.bottom - lateSpan!.top > 10 && lateSpan!.bottom <= late.height, "00:15 tomorrow is drawn inside the layout")
@@ -25,7 +27,7 @@ import Foundation
         assert(DayLayout.dropStart(at(13, 23, 2), minutes: 30, earliest: at(13, 22, 5), windowEnd: late.windowEnd) == at(13, 23), "inside the window it snaps")
 
         let done = DayBlock(id: "d", title: "d", start: at(13, 19, 20), end: at(13, 21, 21), kind: .done)
-        let clip = DayLayout.layout(now: at(13, 22, 24), blocks: [done], availableHeight: 430, cal: cal)
+        let clip = DayLayout.layout(now: at(13, 22, 24), blocks: [done], cal: cal)
         assert(clip.windowStart == at(13, 20), "window start stays now-2h")
         assert(clip.span(DayBlock(id: "e", title: "e", start: at(13, 18), end: at(13, 19, 59), kind: .done)) == nil, "fully before the window is not drawn")
         let clipped = clip.span(done)
@@ -58,6 +60,7 @@ import Foundation
         assert(DayLayout.handleTop(blockTop: 100, bottom: 160) == 153 && DayLayout.handleTop(blockTop: 100, bottom: 120) == 120, "handle: centred on edge, below when short")
         assert(DayLayout.nearBottom(y: 168, bottoms: [160]) && DayLayout.nearBottom(y: 155, bottoms: [160]) && !DayLayout.nearBottom(y: 171, bottoms: [160]), "near-bottom reach")
         assert(DayLayout.resizedMinutes(60, dy: 20, pointsPerHour: 40) == 90, "scale: 20pt at 40pt/h = 30 min")
+        assert(DayLayout.resizedMinutes(30, dy: 10, pointsPerHour: DayLayout.pointsPerHour) == 35, "10pt at the fixed scale = 5 min")
         let pins = p.filter { $0.id == "p" }
         assert(DayLayout.hitsPin(start: at(13, 15, 15), minutes: 30, except: "a", pins: pins), "overlaps the pin")
         assert(!DayLayout.hitsPin(start: at(13, 16), minutes: 30, except: "a", pins: pins), "right after the pin is free")
@@ -84,15 +87,15 @@ import Foundation
         assert(DayLayout.pushedQueue([("p", "p", 30, at(13, 10))], from: at(13, 14, 2)) == ["p": at(13, 14, 5)], "a past pin floats to now")
         assert(DayLayout.pushedQueue([("p", "p", 30, at(13, 16))], from: at(13, 14, 2)).isEmpty, "a future pin stays")
 
-        let n = DayLayout.layout(now: at(14, 1, 10), blocks: [block(at(14, 0, 40), at(14, 1, 40)), block(at(14, 1, 40), at(14, 2, 10))], availableHeight: 400, cal: cal)
+        let n = DayLayout.layout(now: at(14, 1, 10), blocks: [block(at(14, 0, 40), at(14, 1, 40)), block(at(14, 1, 40), at(14, 2, 10))], cal: cal)
         assert(n.windowStart == at(13, 23) && n.windowEnd == at(14, 8), "night window")
         assert(n.segments.map(\.collapsed) == [false, true, false, true], "band, task, band")
         assert(n.segments[1].end == at(14, 0, 30) && n.segments[3].start == at(14, 2, 20), "task keeps a 10 min margin")
-        assert(n.height <= 400 + 0.001, "fits")
+        assert(abs(n.height - (2 * 16 + 170.0 / 60 * 120)) < 1e-6, "two bands plus 23:00-00:00 and 00:30-02:20 at the fixed scale")
         assert(abs(n.y(n.windowEnd) - n.height) < 1e-6, "y(end) is height")
         assert(abs(n.date(n.y(at(14, 1, 10))).timeIntervalSince(at(14, 1, 10))) < 1, "date inverts y across bands")
 
-        let e = DayLayout.layout(now: at(13, 22), blocks: [block(at(13, 22), at(14, 0, 30))], availableHeight: 400, cal: cal)
+        let e = DayLayout.layout(now: at(13, 22), blocks: [block(at(13, 22), at(14, 0, 30))], cal: cal)
         assert(e.windowEnd == at(14, 8), "window reaches morning")
         print("daylayout ok")
     }
