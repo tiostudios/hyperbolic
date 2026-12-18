@@ -16,6 +16,7 @@ import SQLite3
         case "runs": try await runs()
         case "crossmac": try await crossMac()
         case "unstart": try await unstart()
+        case "requeue": try await requeue()
         case "live": live()
         default: try await roundTrip()
         }
@@ -737,6 +738,42 @@ import SQLite3
         let open = try TaskStore.isOpen(taskId: id)
         assert(running.isEmpty && !open, "other Macs drop the run")
         print("unstart OK")
+    }
+
+    static func requeue() async throws {
+        TaskStore.dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("rq-\(UUID().uuidString)/intervals.sqlite")
+        _ = try TaskStore.fetchRunning()
+        let h = rawOpen(TaskStore.dbURL)
+        func field(_ id: String, _ col: String) -> String? { scalar(h, "SELECT \(col) FROM tasks WHERE id='\(id)'") }
+        func fails(_ id: String) -> Bool { (try? TaskStore.requeue(taskId: id)) == nil }
+
+        let paused = try await TaskStore.createEntry(task: "stopped by accident", estimatedMinutes: 40)
+        try TaskStore.pauseEntry(taskId: paused, actualSeconds: 600)
+        sqlite3_exec(h, "UPDATE tasks SET dirty=0", nil, nil, nil)
+        let startedAt = field(paused, "started_at")
+        let fresh = try TaskStore.requeue(taskId: paused)
+        assert(fresh.id != paused && fresh.title == "stopped by accident" && fresh.minutes == 40, "same title and planned length")
+        assert(field(fresh.id, "status") == "queued" && field(fresh.id, "planned_start") == nil && field(fresh.id, "started_at") == nil, "unstarted, flows into the first gap")
+        assert(field(fresh.id, "actual_seconds") == "0" && field(fresh.id, "planned_minutes") == "40" && field(fresh.id, "dirty") == "1", "new row is clean and pushed")
+        assert(field(paused, "status") == "not_done" && field(paused, "finished_at") != nil, "paused original is ended")
+        assert(field(paused, "actual_seconds") == "600" && field(paused, "started_at") == startedAt && field(paused, "planned_minutes") == "40", "original history kept")
+        assert(field(paused, "dirty") == "1", "ending the original is pushed")
+        assert(scalar(h, "SELECT count(*) FROM tasks WHERE status IN ('running','paused')") == "0", "no live duplicate")
+
+        let override = try TaskStore.requeue(taskId: paused, minutes: 15)
+        assert(override.minutes == 15 && field(override.id, "planned_minutes") == "15" && field(paused, "status") == "not_done", "override minutes, done original untouched")
+
+        let done = try await TaskStore.createEntry(task: "finished", estimatedMinutes: 25)
+        try await TaskStore.updateEntry(taskId: done, actualSeconds: 1500, finished: true, comments: "")
+        let again = try TaskStore.requeue(taskId: done)
+        assert(field(done, "status") == "done" && field(done, "actual_seconds") == "1500" && field(again.id, "status") == "queued", "done original stays done")
+
+        let running = try await TaskStore.createEntry(task: "live", estimatedMinutes: 10)
+        assert(fails(running) && field(running, "status") == "running", "running can't be requeued")
+        assert(fails(fresh.id) && field(fresh.id, "status") == "queued", "queued can't be requeued")
+        assert(fails("missing"), "unknown id")
+        assert(scalar(h, "SELECT count(*) FROM tasks") == "6", "failed requeues add nothing")
+        print("requeue OK")
     }
 
     static func roundTrip() async throws {

@@ -6,6 +6,20 @@ import CoreAudio
 import AVFoundation
 
 
+enum NextPick {
+    case none
+    case queued(QueueTask)
+    case requeue(String)
+}
+
+struct NextChoice: Identifiable {
+    let id: String
+    let title: String
+    let minutes: Int
+    let pick: NextPick
+    let stopped: Bool
+}
+
 struct QueueTask: Identifiable, Codable {
     let id: UUID
     var name: String
@@ -66,7 +80,7 @@ final class IntervalTimerManager {
     var reviewComment: String = ""
     var timedOut: Bool = true
     var isSaving: Bool = false
-    var pendingSave: (finished: Bool, startNext: Bool)? = nil
+    var pendingSave: (finished: Bool, next: NextPick)? = nil
     var saveError: String? = nil
 
     private var ticker: Timer?
@@ -141,6 +155,15 @@ final class IntervalTimerManager {
         let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
         guard let id = DayLayout.nextId(q, from: anchor(now: Date())) else { return nil }
         return queue.first { $0.id.uuidString == id }
+    }
+
+    var nextChoices: [NextChoice] {
+        let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
+        let planned = DayLayout.planned(q, from: anchor(now: Date())).compactMap { b in queue.first { $0.id.uuidString == b.id } }
+            .map { NextChoice(id: $0.id.uuidString, title: $0.name, minutes: $0.minutes, pick: .queued($0), stopped: false) }
+        let stopped = completedToday.filter { $0.isPaused && $0.id != activeTaskId }
+            .map { NextChoice(id: $0.id, title: $0.task, minutes: max($0.plannedMinutes, 1), pick: .requeue($0.id), stopped: true) }
+        return planned + stopped
     }
 
     func anchor(now: Date) -> Date {
@@ -311,22 +334,22 @@ final class IntervalTimerManager {
     }
 
 
-    func submitReview(finished: Bool = true, startNext: Bool = false) {
+    func submitReview(finished: Bool = true, next: NextPick = .none) {
         if timedOut { actualSecondsWorked = elapsed() }
         if overtimeSeconds > Self.askStillWorkingAfter {
-            pendingSave = (finished, startNext)
+            pendingSave = (finished, next)
             return
         }
-        save(finished: finished, startNext: startNext, secs: actualSecondsWorked)
+        save(finished: finished, next: next, secs: actualSecondsWorked)
     }
 
     func resolveOvertime(stillWorking: Bool) {
         guard let p = pendingSave else { return }
         pendingSave = nil
-        save(finished: p.finished, startNext: p.startNext, secs: stillWorking ? elapsed() : estimatedTotalSeconds)
+        save(finished: p.finished, next: p.next, secs: stillWorking ? elapsed() : estimatedTotalSeconds)
     }
 
-    private func save(finished: Bool, startNext: Bool, secs: Int) {
+    private func save(finished: Bool, next: NextPick, secs: Int) {
         isSaving = true
         saveError = nil
 
@@ -341,9 +364,12 @@ final class IntervalTimerManager {
                 }
                 await MainActor.run {
                     self.isSaving = false
-                    let next = startNext ? self.nextQueued : nil
                     self.finishReview()
-                    if let next { self.startQueued(next) } else { self.syncRunning() }
+                    switch next {
+                    case .none: self.syncRunning()
+                    case .queued(let task): self.startQueued(task)
+                    case .requeue(let id): self.startRequeued(id)
+                    }
                     self.refreshCompleted()
                 }
             } catch {
@@ -352,6 +378,21 @@ final class IntervalTimerManager {
                     self.saveError = error.localizedDescription
                 }
             }
+        }
+    }
+
+    func requeue(_ id: String) {
+        do { _ = try TaskStore.requeue(taskId: id) } catch { print("Requeue failed: \(error)") }
+        refreshCompleted()
+    }
+
+    private func startRequeued(_ id: String) {
+        do {
+            let task = try TaskStore.requeue(taskId: id)
+            begin(name: task.title, minutes: task.minutes, taskId: task.id)
+        } catch {
+            print("Requeue failed: \(error)")
+            syncRunning()
         }
     }
 

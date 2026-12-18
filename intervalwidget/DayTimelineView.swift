@@ -239,6 +239,8 @@ private struct DayPlan: View {
                             if let q = queued(b.id) { timerManager.removeFromQueue(id: q.id) }
                         } edit: {
                             edit(b)
+                        } requeue: {
+                            timerManager.requeue(b.id)
                         }
                         .opacity(isMoving ? 0.85 : 1)
                         .zIndex(isMoving ? 1 : 0)
@@ -328,6 +330,7 @@ private struct BlockView: View {
     let start: () -> Void
     let remove: () -> Void
     let edit: () -> Void
+    let requeue: () -> Void
     @State private var hovering = false
     @Environment(\.notchExpanded) private var open
 
@@ -357,9 +360,21 @@ private struct BlockView: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onChange(of: open) { _, o in if !o { hovering = false } }
-        .onTapGesture(count: 2) { if block.kind == .queued { edit() } }
-        .contextMenu { if block.kind == .queued { Button("Delete", role: .destructive, action: remove) } }
-        .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.title)
+        .onTapGesture(count: 2) {
+            switch block.kind {
+            case .queued: edit()
+            case .done, .notDone: requeue()
+            case .running: break
+            }
+        }
+        .contextMenu {
+            switch block.kind {
+            case .queued: Button("Delete", role: .destructive, action: remove)
+            case .done, .notDone: Button("Requeue", action: requeue)
+            case .running: EmptyView()
+            }
+        }
+        .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.kind == .running ? block.title : "\(block.title), double-click to requeue")
     }
 
     @ViewBuilder private var shape: some View {

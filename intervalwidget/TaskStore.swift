@@ -73,6 +73,25 @@ nonisolated enum TaskStore {
             """, [isoMs(Date(timeIntervalSince1970: slot)), stamp(), taskId])
     }
 
+    static func requeue(taskId: String, minutes: Int? = nil) throws -> (id: String, title: String, minutes: Int) {
+        let found = try query("SELECT title, status, COALESCE(planned_minutes, estimated_minutes) FROM tasks WHERE id=? AND deleted_at IS NULL", [taskId]) { s in
+            (title: text(s, 0)!, status: text(s, 1)!, minutes: Int(sqlite3_column_int64(s, 2)))
+        }
+        guard let old = found.first, old.status != "queued", old.status != "running" else {
+            throw NSError(domain: "TaskStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Only paused or finished tasks can be requeued"])
+        }
+        let id = UUID().uuidString
+        let length = minutes ?? max(old.minutes, 1)
+        try write("""
+            INSERT INTO tasks(id,title,estimated_minutes,planned_minutes,status,created_at,updated_at,dirty,backlog)
+            VALUES(?,?,?,?,'queued',?,?,1,0)
+            """, [id, old.title, length, length, iso(Date()), stamp()])
+        if old.status == "paused" {
+            try write("UPDATE tasks SET status='not_done', finished_at=?, updated_at=?, dirty=1 WHERE id=? AND status='paused'", [iso(Date()), stamp(), taskId])
+        }
+        return (id, old.title, length)
+    }
+
     static func isOpen(taskId: String) throws -> Bool {
         try !query("SELECT 1 FROM tasks WHERE id=? AND status IN ('running','paused') AND deleted_at IS NULL", [taskId]) { _ in 1 }.isEmpty
     }

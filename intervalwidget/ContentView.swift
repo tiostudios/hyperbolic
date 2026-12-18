@@ -307,7 +307,29 @@ struct ReviewView: View {
                     .help("Back to queue · time not counted")
                     .disabled(t.isSaving)
             }
-            Spacer(minLength: 0)
+            if t.pendingSave == nil, !t.nextChoices.isEmpty {
+                caption("Pick the next one")
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(t.nextChoices) { c in
+                            Button { save(finished: true, next: c.pick) } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: c.stopped ? "arrow.counterclockwise" : "play.fill").font(.system(size: 10)).frame(width: 14)
+                                    Text(c.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(c.stopped ? "stopped · \(c.minutes)m" : "\(c.minutes)m").font(.system(size: 10.5)).foregroundStyle(NotchTheme.dim)
+                                }
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(Color(white: 0.10), in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain).disabled(t.isSaving)
+                        }
+                    }
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .padding(16)
         .focusable().focusEffectDisabled().focused($rootFocused)
@@ -327,10 +349,10 @@ struct ReviewView: View {
         }
     }
 
-    private func savePrimary() { save(finished: true, next: timerManager.nextQueued != nil) }
+    private func savePrimary() { save(finished: true, next: timerManager.nextQueued.map(NextPick.queued) ?? .none) }
 
-    private func save(finished: Bool, next: Bool = false) {
-        if !timerManager.isSaving { timerManager.submitReview(finished: finished, startNext: next) }
+    private func save(finished: Bool, next: NextPick = .none) {
+        if !timerManager.isSaving { timerManager.submitReview(finished: finished, next: next) }
     }
 }
 

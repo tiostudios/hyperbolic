@@ -79,6 +79,7 @@ UI code is `DayPlan` and `BlockView` in `DayTimelineView.swift`.
 | Drag the bottom edge of a queued block | Resizes it in 5 min steps, minimum 5 min. Growth pushes later pinned tasks. | `estimated_minutes` and `planned_minutes` | `resize` → `editQueued` → `TaskStore.updateQueued` |
 | Drag the bottom edge of the running block | Resizes the run in 5 min steps, minimum elapsed time plus 1 min. | `estimated_minutes` only | `resizeRun` → `TaskStore.resizeRun` |
 | Double-click a queued block | Opens the editor with title, note and length chips (20, 30, 60, 90, 120 min). **Enter** saves, **Esc** cancels. | `title`, `comments`, `estimated_minutes`, `planned_minutes` | `editQueued` → `TaskStore.updateQueued` |
+| Double-click, or right-click and choose **Requeue**, on a done, not-done or stopped block | Adds a new queued task with the same title and the original's planned length. It flows into the first free gap. The original keeps its time and history. A stopped (`paused`) original becomes `not_done`, so no live duplicate remains. Running blocks do nothing. | new row `status='queued'`, `planned_start=NULL`, `planned_minutes` = original's; a paused original gets `status='not_done'`, `finished_at` | `requeue` → `TaskStore.requeue` |
 | Right-click a queued block, **Delete** | Removes the task. | `deleted_at` (soft delete) | `removeFromQueue` → `TaskStore.archiveEntry` |
 | Hover a block | Scrolls a title that does not fit. | none | `MarqueeText` |
 
@@ -107,12 +108,13 @@ UI code is `ReviewView` in `ContentView.swift`. The header reads "Time's up" aft
 | Control | Key | What it does | DB effect | Code |
 |---|---|---|---|---|
 | Note field | type, **Enter** | **Enter** runs the primary button. | saved with the review as `comments` | `reviewComment` |
-| **Done · start next** (primary, when a queued task exists) | **Return** | Saves the task as done and starts the next-up task. | Review save, then the ▶︎ effect on the next task | `submitReview(finished: true, startNext: true)` |
+| **Done · start next** (primary, when a queued task exists) | **Return** | Saves the task as done and starts the next-up task. | Review save, then the ▶︎ effect on the next task | `submitReview(finished: true, next: .queued)` |
 | **Done** | **d**, or **Return** when no queued task exists | Saves the task as done. The app goes idle. | `status='done'`, `actual_seconds`, `comments`, `finished_at` | `submitReview` → `save` → `TaskStore.updateEntry` |
 | **Keep going** | **k** | Returns to the run with the timebox unchanged. Past the timebox, the run is in overtime. | `extensions + 1`, `actual_seconds = elapsed` | `keepGoing` → `TaskStore.extendRun` |
 | **−**, **+N min**, **+** | **+** extends | Same as in the running view. | same | `extend` |
 | **Mark as not done** | **n** | Saves the task as not done. | `status='not_done'`, other fields as **Done** | `submitReview(finished: false)` |
 | **Didn't start** | **u** | Same as in the running view. | same | `unstart` |
+| **Pick the next one** list (below the buttons, when any choice exists) | | Saves the task as done, then starts the picked task. The list holds the queued tasks in plan order, then today's stopped (`paused`) tasks. A queued pick starts as the ▶︎ effect. A stopped pick is requeued first (see the timeline), and the new row starts. | as **Done**, then as ▶︎ on the picked or new row | `nextChoices`, `submitReview(next:)` → `startQueued`, `startRequeued` |
 | **Yes, count it** | | Answers "Were you still working?". Counts all elapsed time. | `actual_seconds = elapsed` | `resolveOvertime(stillWorking: true)` |
 | **No, stopped at time's up** | | Counts the timebox only. | `actual_seconds = estimated_minutes × 60` | `resolveOvertime(stillWorking: false)` |
 
@@ -214,10 +216,11 @@ queued ─────────────► running           ▶︎ / Sta
 running ────────────► paused            Stop, or another task starts    pauseEntry, pauseRunning
 running ────────────► queued            Didn't start                    unstartRun
 running | paused ───► done | not_done   review save                     updateEntry
+paused | done | not_done ─► new queued row   Requeue (a paused original ends as not_done)   TaskStore.requeue, MCP requeue_task
 queued ─────────────► deleted_at set    Delete, trash, MCP delete_task  archiveEntry
 ```
 
-`paused` is a final state in the app: nothing resumes a paused task. A paused task with time on it counts as "Not done" in the Today tiles.
+`paused` is a final state in the app: nothing resumes a paused task. Requeue makes a new row and ends the paused one as `not_done`. A paused task with time on it counts as "Not done" in the Today tiles.
 
 ## 6. Sync and cloud
 
@@ -272,6 +275,7 @@ The Worker serves MCP at `POST https://timebox.tiostudios.com/mcp` with the bear
 | `get_queue` | none | Running, paused and queued tasks, in that order. Backlog tasks are left out. |
 | `run_sql` | `sql` | One `SELECT` or `WITH` statement on `tasks`, at most 500 rows. |
 | `add_task` | `title` (1–200 chars), `minutes` (5–480, default 20), `planned_start?`, `backlog?` (default false), `tz?` | Inserts a queued task with `planned_minutes = estimated_minutes = minutes`. Returns the row. |
+| `requeue_task` | `id`, `minutes?` (5–480, default the original's planned length) | Puts a paused, done or not_done task back on the plan: inserts a new queued task with the same title and no `planned_start`, so it flows into the first free gap. The original keeps `actual_seconds`, `started_at` and `planned_minutes`. A paused original becomes `not_done` with `finished_at` set. Running and queued tasks return an error. Returns the new row. |
 | `move_task` | `id`, `planned_start`, `tz?` | Pins a queued task to a start time. A backlog task moves onto the plan. |
 | `plan_task` | `id` | Moves a backlog task onto the plan, unpinned. |
 | `update_task` | `id`, `title?`, `minutes?` | Renames a queued task, changes its planned length, or both. |
@@ -279,7 +283,8 @@ The Worker serves MCP at `POST https://timebox.tiostudios.com/mcp` with the bear
 
 Rules for the write tools:
 
-- Only queued tasks can change. Any other status returns `finished or running tasks can't be changed`.
+- `requeue_task` is the one write tool that takes a non-queued task, and it never changes the original's history.
+- Only queued tasks can change (except through `requeue_task`). Any other status returns `finished or running tasks can't be changed`.
 - `planned_start` is ISO8601 with an offset, such as `2026-12-13T15:30:00+01:00` or `2026-12-13T14:30:00Z`, or `HH:mm` for today in `tz`. An ISO time without an offset is rejected.
 - `tz` is an IANA zone and defaults to `Europe/Madrid`.
 - A `planned_start` more than 1 minute in the past returns `can't place in the past`.
