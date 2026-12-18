@@ -140,15 +140,36 @@ async function place(db: D1Database, at: number, tz: string) {
 
 const getTask = async (db: D1Database, id: string) => (await all(db, `SELECT ${COLS} FROM tasks WHERE id = ?`, id))[0];
 
+const insertQueued = async (db: D1Database, title: string, minutes: number, plannedStart: string | null, backlog: boolean) => {
+  const id = crypto.randomUUID().toUpperCase();
+  const now = new Date().toISOString();
+  await db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, backlog, synced_at)
+    VALUES (?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ?, ${SYNCED})`).bind(id, title, minutes, minutes, now, now, plannedStart, backlog ? 1 : 0).run();
+  return id;
+};
+
 export async function addTask(db: D1Database, a: { title: string; minutes: number; planned_start?: string; backlog?: boolean; tz?: string }) {
   const tz = a.tz ?? DEFAULT_TZ;
   if (a.backlog && a.planned_start) throw new Error("a backlog task has no planned_start; add it to the backlog, then plan_task it");
   const p = a.planned_start ? await place(db, parseStart(a.planned_start, tz), tz) : { planned_start: null, note: undefined };
-  const id = crypto.randomUUID().toUpperCase();
-  const now = new Date().toISOString();
-  await db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, backlog, synced_at)
-    VALUES (?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ?, ${SYNCED})`).bind(id, a.title, a.minutes, a.minutes, now, now, p.planned_start, a.backlog ? 1 : 0).run();
+  const id = await insertQueued(db, a.title, a.minutes, p.planned_start, !!a.backlog);
   return { ...(await getTask(db, id)), ...(p.note && { note: p.note }) };
+}
+
+export async function requeueTask(db: D1Database, a: { id: string; minutes?: number }) {
+  const row = (await all(db, `SELECT title, status, updated_at, ${PLANNED} AS planned FROM tasks WHERE id = ?`, a.id))[0] as { title: string; status: string; updated_at: string; planned: number } | undefined;
+  if (!row) throw new Error(`no task with id ${a.id}`);
+  if (row.status === "queued") throw new Error("task is already queued");
+  if (row.status === "running") throw new Error("a running task can't be requeued, stop it first");
+  if (row.status === "paused") {
+    const now = new Date();
+    const updated = new Date(Math.max(now.getTime(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
+    const r = await db.prepare(`UPDATE tasks SET status = 'not_done', finished_at = ?, updated_at = ?, synced_at = ${SYNCED}
+      WHERE id = ? AND status = 'paused' AND deleted_at IS NULL AND updated_at = ?`).bind(now.toISOString(), updated, a.id, row.updated_at).run();
+    if (!r.meta.changes) throw new Error("task changed meanwhile, read it again and retry");
+  }
+  const id = await insertQueued(db, row.title, a.minutes ?? Math.min(Math.max(row.planned, 5), 480), null, false);
+  return getTask(db, id);
 }
 
 async function changeQueued(db: D1Database, id: string, set: Record<string, unknown>) {
@@ -224,6 +245,10 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
     description: `Add an unstarted task to the plan. Without planned_start it flows into the first free gap of the queue; with it, it is pinned to that time. With backlog: true it goes to the backlog instead (not on the plan, no planned_start) until plan_task or move_task. ${placing} Returns the new row.`,
     inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(20).describe("planned length, 5-480, default 20"), planned_start: start.optional(), backlog: z.boolean().default(false).describe("park it in the backlog, default false"), tz },
   }, (a) => safe(() => wrote(() => addTask(db, a))));
+  s.registerTool("requeue_task", {
+    description: "Put a paused, done or not_done task back on the plan as a new unstarted task with the same title. minutes defaults to the original's planned length (5-480). It flows into the first free gap like add_task. The original keeps its time and history; a paused original is ended as not_done. Running and queued tasks can't be requeued. Returns the new row.",
+    inputSchema: { id, minutes: minutes.optional() },
+  }, (a) => safe(() => wrote(() => requeueTask(db, a))));
   s.registerTool("move_task", {
     description: `Pin a queued task to a new start time; a backlog task moves onto the plan. ${rules} ${placing}`,
     inputSchema: { id, planned_start: start, tz },

@@ -164,4 +164,61 @@ describe("write tools", () => {
     expect((await call("plan_task", { id: "done1" })).data.error).toBe("finished or running tasks can't be changed");
     expect((await call("plan_task", { id: "nope" })).data.error).toBe("no task with id nope");
   });
+
+  it("requeue_task copies a finished task into a new queued row and leaves the original alone", async () => {
+    const stamp = iso(Date.now() - 3600_000);
+    await put(["done", "not_done"].map((status) =>
+      row({ id: status, title: `was ${status}`, status, planned_minutes: 25, estimated_minutes: 40, started_at: "2026-12-01T08:00:00Z", finished_at: "2026-12-01T08:40:00Z", actual_seconds: 2400, updated_at: stamp })));
+    for (const id of ["done", "not_done"]) {
+      const { now } = await pull();
+      const { isError, data } = await call("requeue_task", { id });
+      expect(isError).toBe(false);
+      expect(data).toMatchObject({ title: `was ${id}`, status: "queued", planned_minutes: 25, estimated_minutes: 25, actual_seconds: 0, started_at: null, planned_start: null, backlog: 0 });
+      expect(data.id).not.toBe(id);
+      expect(await byId(id)).toMatchObject({ status: id, planned_minutes: 25, estimated_minutes: 40, actual_seconds: 2400, started_at: "2026-12-01T08:00:00Z", updated_at: stamp });
+      expect((await pull(now)).tasks.map((t: any) => t.id)).toEqual([data.id]);
+      expect((await call("get_queue", {})).data.map((t: any) => t.id)).toContain(data.id);
+    }
+  });
+
+  it("requeue_task uses the override minutes and falls back to estimated_minutes on old rows", async () => {
+    await put([row({ id: "old", status: "done", estimated_minutes: 50, actual_seconds: 60 })]);
+    expect((await call("requeue_task", { id: "old" })).data).toMatchObject({ planned_minutes: 50, estimated_minutes: 50 });
+    expect((await call("requeue_task", { id: "old", minutes: 15 })).data).toMatchObject({ planned_minutes: 15, estimated_minutes: 15 });
+    expect((await call("requeue_task", { id: "old", minutes: 4 })).isError).toBe(true);
+  });
+
+  it("requeue_task ends a paused original as not_done, keeps its time and leaves no live duplicate", async () => {
+    await put([row({ id: "p", title: "stopped by accident", status: "paused", planned_minutes: 30, started_at: "2026-12-01T08:00:00Z", actual_seconds: 600, updated_at: iso(Date.now() - 3600_000) })]);
+    const { now } = await pull();
+    const { isError, data } = await call("requeue_task", { id: "p" });
+    expect(isError).toBe(false);
+    expect(data).toMatchObject({ title: "stopped by accident", status: "queued", planned_minutes: 30 });
+    const original = await byId("p");
+    expect(original).toMatchObject({ status: "not_done", actual_seconds: 600, planned_minutes: 30, started_at: "2026-12-01T08:00:00Z" });
+    expect(original.finished_at).not.toBeNull();
+    expect(Date.parse(original.updated_at)).toBeGreaterThan(Date.now() - 60_000);
+    expect((await pull(now)).tasks.map((t: any) => t.id).sort()).toEqual(["p", data.id].sort());
+    expect((await call("get_queue", {})).data.map((t: any) => t.id)).toEqual([data.id]);
+  });
+
+  it("requeue_task refuses running and queued tasks, unknown ids and deleted rows", async () => {
+    await put([
+      row({ id: "run", status: "running", started_at: iso(Date.now() - MIN) }),
+      row({ id: "q" }),
+      row({ id: "gone", status: "done", deleted_at: iso(Date.now() - MIN) }),
+    ]);
+    expect((await call("requeue_task", { id: "run" })).data.error).toMatch(/running task can't be requeued/);
+    expect((await call("requeue_task", { id: "q" })).data.error).toBe("task is already queued");
+    expect((await call("requeue_task", { id: "nope" })).data.error).toBe("no task with id nope");
+    expect((await call("requeue_task", { id: "gone" })).data.error).toBe("no task with id gone");
+    expect((await pull()).tasks).toHaveLength(3);
+    expect(await byId("run")).toMatchObject({ status: "running" });
+  });
+
+  it("requeue_task needs auth and is listed", async () => {
+    expect((await rpc("tools/call", { name: "requeue_task", arguments: { id: "x" } }, {})).status).toBe(401);
+    const j: any = await (await rpc("tools/list", {})).json();
+    expect(j.result.tools.map((t: any) => t.name)).toContain("requeue_task");
+  });
 });

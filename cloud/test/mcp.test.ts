@@ -26,7 +26,7 @@ describe("mcp", () => {
   it("tools/list works with bearer and with path token", async () => {
     for (const [url, h] of [["https://x/mcp", bearer], ["https://x/test-token/mcp", {}]] as const) {
       const j: any = await (await rpc(url, "tools/list", {}, h)).json();
-      expect(j.result.tools.map((t: any) => t.name).sort()).toEqual(["add_task", "day_summary", "delete_task", "estimate_accuracy", "get_queue", "list_tasks", "move_task", "plan_task", "run_sql", "update_task"]);
+      expect(j.result.tools.map((t: any) => t.name).sort()).toEqual(["add_task", "day_summary", "delete_task", "estimate_accuracy", "get_queue", "list_tasks", "move_task", "plan_task", "requeue_task", "run_sql", "update_task"]);
     }
   });
   it("hides soft-deleted rows everywhere", async () => {
