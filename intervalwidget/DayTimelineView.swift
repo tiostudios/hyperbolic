@@ -363,18 +363,18 @@ private struct BlockView: View {
         .onTapGesture(count: 2) {
             switch block.kind {
             case .queued: edit()
-            case .done, .notDone: requeue()
-            case .running: break
+            case .notDone: requeue()
+            case .done, .running: break
             }
         }
         .contextMenu {
             switch block.kind {
             case .queued: Button("Delete", role: .destructive, action: remove)
-            case .done, .notDone: Button("Requeue", action: requeue)
-            case .running: EmptyView()
+            case .notDone: Button("Requeue", action: requeue)
+            case .done, .running: EmptyView()
             }
         }
-        .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.kind == .running ? block.title : "\(block.title), double-click to requeue")
+        .accessibilityLabel(block.kind == .queued ? "\(block.title), drag to move, double-click to edit" : block.kind == .notDone ? "\(block.title), double-click to requeue" : block.title)
     }
 
     @ViewBuilder private var shape: some View {

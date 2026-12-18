@@ -140,11 +140,17 @@ async function place(db: D1Database, at: number, tz: string) {
 
 const getTask = async (db: D1Database, id: string) => (await all(db, `SELECT ${COLS} FROM tasks WHERE id = ?`, id))[0];
 
-const insertQueued = async (db: D1Database, title: string, minutes: number, plannedStart: string | null, backlog: boolean) => {
+const queuedInsert = (db: D1Database, title: string, minutes: number, plannedStart: string | null, backlog: boolean, only = "1", ...onlyArgs: unknown[]) => {
   const id = crypto.randomUUID().toUpperCase();
   const now = new Date().toISOString();
-  await db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, backlog, synced_at)
-    VALUES (?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ?, ${SYNCED})`).bind(id, title, minutes, minutes, now, now, plannedStart, backlog ? 1 : 0).run();
+  const stmt = db.prepare(`INSERT INTO tasks (id, title, estimated_minutes, planned_minutes, actual_seconds, status, comments, created_at, updated_at, planned_start, check_in_minutes, backlog, synced_at)
+    SELECT ?, ?, ?, ?, 0, 'queued', '', ?, ?, ?, NULL, ?, ${SYNCED} WHERE ${only}`).bind(id, title, minutes, minutes, now, now, plannedStart, backlog ? 1 : 0, ...onlyArgs);
+  return { id, stmt };
+};
+
+const insertQueued = async (db: D1Database, title: string, minutes: number, plannedStart: string | null, backlog: boolean) => {
+  const { id, stmt } = queuedInsert(db, title, minutes, plannedStart, backlog);
+  await stmt.run();
   return id;
 };
 
@@ -161,14 +167,13 @@ export async function requeueTask(db: D1Database, a: { id: string; minutes?: num
   if (!row) throw new Error(`no task with id ${a.id}`);
   if (row.status === "queued") throw new Error("task is already queued");
   if (row.status === "running") throw new Error("a running task can't be requeued, stop it first");
-  if (row.status === "paused") {
-    const now = new Date();
-    const updated = new Date(Math.max(now.getTime(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
-    const r = await db.prepare(`UPDATE tasks SET status = 'not_done', finished_at = ?, updated_at = ?, synced_at = ${SYNCED}
-      WHERE id = ? AND status = 'paused' AND deleted_at IS NULL AND updated_at = ?`).bind(now.toISOString(), updated, a.id, row.updated_at).run();
-    if (!r.meta.changes) throw new Error("task changed meanwhile, read it again and retry");
-  }
-  const id = await insertQueued(db, row.title, a.minutes ?? Math.min(Math.max(row.planned, 5), 480), null, false);
+  if (row.status === "done") throw new Error("a done task can't be requeued");
+  const updated = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
+  const still = "EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status IN ('paused', 'not_done') AND deleted_at IS NULL AND updated_at = ?)";
+  const { id, stmt } = queuedInsert(db, row.title, a.minutes ?? Math.min(Math.max(row.planned, 5), 480), null, false, still, a.id, row.updated_at);
+  const [, removed] = await db.batch([stmt, db.prepare(`UPDATE tasks SET deleted_at = ?, updated_at = ?, synced_at = ${SYNCED}
+    WHERE id = ? AND status IN ('paused', 'not_done') AND deleted_at IS NULL AND updated_at = ?`).bind(updated, updated, a.id, row.updated_at)]);
+  if (!removed.meta.changes) throw new Error("task changed meanwhile, read it again and retry");
   return getTask(db, id);
 }
 
@@ -246,7 +251,7 @@ export function createServer(db: D1Database, onWrite: () => Promise<void> = asyn
     inputSchema: { title: title.describe("1-200 chars, trimmed"), minutes: minutes.default(20).describe("planned length, 5-480, default 20"), planned_start: start.optional(), backlog: z.boolean().default(false).describe("park it in the backlog, default false"), tz },
   }, (a) => safe(() => wrote(() => addTask(db, a))));
   s.registerTool("requeue_task", {
-    description: "Put a paused, done or not_done task back on the plan as a new unstarted task with the same title. minutes defaults to the original's planned length (5-480). It flows into the first free gap like add_task. The original keeps its time and history; a paused original is ended as not_done. Running and queued tasks can't be requeued. Returns the new row.",
+    description: "Put a paused or not_done task back on the plan as a new unstarted task with the same title. minutes defaults to the original's planned length (5-480). It flows into the first free gap like add_task. The original is deleted and its worked time is dropped. Done, running, queued and deleted tasks can't be requeued. Returns the new row.",
     inputSchema: { id, minutes: minutes.optional() },
   }, (a) => safe(() => wrote(() => requeueTask(db, a))));
   s.registerTool("move_task", {

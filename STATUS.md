@@ -19,7 +19,7 @@ Owner and deployer: the user (local Mac app, GitHub private repo tiostudios/hype
 - Known gaps: bar not full after relaunch/adopted run; manager-level restore untested in UI; old builds clear planned_start when editing a pinned task (keep all laptops on the latest build).
 
 ## Decisions
-- 2026-12-18 Requeue = new queued row, original keeps its time; a paused original ends as not_done. Trigger: double-click on the timeline, "Pick the next one" list on the review screen, MCP requeue_task. Known gaps: no dedupe on repeated requeue, Worker update+insert not one transaction, requeue of a soft-deleted done task not blocked.
+- 2026-12-18 Requeue = new queued row, original soft-deleted (its worked time is dropped), paused and not_done only, done never. Trigger: double-click on the timeline, "Pick the next one" list on the review screen, MCP requeue_task. Atomic in the app (transaction) and the Worker (db.batch). Known gap: no dedupe on repeated requeue. Branch requeue-removes-original not deployed yet; the live Worker still has the first requeue.
 - 2026-12-13 Local DB = raw SQLite (not SwiftData) so the MCP server can read it.
 - 2026-12-13 Codenotch code copied under MIT with attribution (THIRD_PARTY_NOTICES.md).
 - 2026-12-13 Notion key removed before first commit. GrokBot = any MCP client; remote via Cloudflare tunnel on timebox.tiostudios.com.

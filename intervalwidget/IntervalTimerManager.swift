@@ -161,7 +161,7 @@ final class IntervalTimerManager {
         let q = queue.map { ($0.id.uuidString, $0.name, $0.minutes, $0.plannedStart) }
         let planned = DayLayout.planned(q, from: anchor(now: Date())).compactMap { b in queue.first { $0.id.uuidString == b.id } }
             .map { NextChoice(id: $0.id.uuidString, title: $0.name, minutes: $0.minutes, pick: .queued($0), stopped: false) }
-        let stopped = completedToday.filter { $0.isPaused && $0.id != activeTaskId }
+        let stopped = completedToday.filter { ($0.isPaused || $0.isNotDone) && $0.id != activeTaskId }
             .map { NextChoice(id: $0.id, title: $0.task, minutes: max($0.plannedMinutes, 1), pick: .requeue($0.id), stopped: true) }
         return planned + stopped
     }
